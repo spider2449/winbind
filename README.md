@@ -84,6 +84,13 @@ Windows 原生格式與開啟方式見 [Microsoft 的 Theme File Format](https:/
 
 WinBind 關閉時會移除 Dock。模式及釘選順序儲存在 `%LOCALAPPDATA%\WinBind\dock.json`，下次開啟 WinBind 時會套用。
 
+## 工作區快照
+
+1. 排好要保留的視窗，切到「工作區」並按「擷取目前視窗」。勾選要納入的視窗，輸入名稱並按「儲存快照」。快照會記住位置、大小、螢幕和最大化或最小化狀態，並存到 `%LOCALAPPDATA%\WinBind\Workspaces`。
+2. 選擇快照，再按「預覽還原」。同一程式有多個可能的視窗時，可依視窗標題和目前位置手動選取。原螢幕無法辨識時，預覽會標出改用主螢幕的視窗。
+3. 按「還原」後，作業結果會列出已還原的視窗及任何調整或略過的原因。若螢幕或 Windows 工作區在套用前變更，WinBind 會更新預覽讓你重新確認。
+4. 按「撤銷上次還原」可回到最近一次還原變更前的位置。套用後自行移動或關閉的視窗會略過。快照可在下次啟動 WinBind 後使用，撤銷紀錄保留在目前執行階段。
+
 ## 驗證
 
 ```powershell
@@ -91,3 +98,5 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 ```
+
+在 Windows 桌面環境執行 `cargo test native_placement_round_trip -- --ignored`，會用暫時測試視窗和 Dock 驗證三種視窗狀態的跨螢幕還原、工作區變更、快照與撤銷流程。

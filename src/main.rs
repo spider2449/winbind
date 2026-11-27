@@ -3,7 +3,9 @@
 mod dock;
 mod studio;
 mod theme;
+mod window_inventory;
 mod window_skin;
+mod workspace;
 
 use eframe::egui;
 

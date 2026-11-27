@@ -3,6 +3,7 @@ mod editor;
 mod preview;
 mod style;
 mod taskbar;
+mod workspace;
 
 use std::{fs, thread};
 
@@ -20,6 +21,7 @@ use style::{
     configure, panel, window_title,
 };
 use taskbar::TaskbarStudio;
+use workspace::WorkspaceStudio;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -27,6 +29,7 @@ enum Page {
     ThemeEditor,
     Applications,
     Taskbar,
+    Workspace,
 }
 
 pub struct Studio {
@@ -41,6 +44,7 @@ pub struct Studio {
     apply_job: Option<thread::JoinHandle<theme::Result<()>>>,
     status: Option<(String, bool)>,
     app_studio: AppStudio,
+    workspace_studio: WorkspaceStudio,
     taskbar_studio: TaskbarStudio,
     page: Page,
 }
@@ -71,6 +75,7 @@ impl Studio {
             status: None,
             app_studio: AppStudio::new(ctx),
             taskbar_studio: TaskbarStudio::new(ctx),
+            workspace_studio: WorkspaceStudio::default(),
             page: Page::Desktop,
         };
         if let Err(error) = studio.refresh_custom_themes() {
@@ -139,8 +144,12 @@ impl Studio {
                     ui.selectable_value(&mut self.page, Page::ThemeEditor, "主題編輯器");
                     ui.selectable_value(&mut self.page, Page::Applications, "應用程式換膚");
                     ui.selectable_value(&mut self.page, Page::Taskbar, "工作列");
+                    ui.selectable_value(&mut self.page, Page::Workspace, "工作區");
                     if previous_page != self.page {
                         self.app_studio.set_visible(self.page == Page::Applications);
+                        if self.page == Page::Workspace {
+                            self.workspace_studio.open(ui.ctx());
+                        }
                     }
                     if self.page == Page::Desktop {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -354,6 +363,7 @@ impl Studio {
 impl eframe::App for Studio {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.finish_apply();
+        self.workspace_studio.finish(ctx);
         self.check_close(ctx);
         let enabled = self.apply_job.is_none();
         if !enabled {
@@ -400,6 +410,7 @@ impl eframe::App for Studio {
                         }
                         Page::Applications => self.app_studio.show(ui),
                         Page::Taskbar => self.taskbar_studio.show(ui),
+                        Page::Workspace => self.workspace_studio.show(ui),
                     });
             });
         self.confirm_unsaved_changes(ctx);

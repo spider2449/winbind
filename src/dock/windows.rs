@@ -14,7 +14,7 @@ use windows_sys::{
     Win32::{
         Foundation::{ERROR_CLASS_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::{
-            Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
+            Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
             Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint},
         },
         System::LibraryLoader::GetModuleHandleW,
@@ -35,7 +35,7 @@ use windows_sys::{
 
 use super::paint::{Bitmap, Icon, Layout, Target};
 use super::work_area::{APPBAR_NOTIFY, WORK_AREA_CHANGED, WorkArea, appbar_data, taskbar_window};
-use crate::{theme::open_in_shell, window_skin::executable_path};
+use crate::{theme::open_in_shell, window_inventory};
 
 const CLASS: *const u16 = w!("WinBind.Dock");
 const REFRESH: Duration = Duration::from_millis(450);
@@ -559,16 +559,7 @@ fn is_fullscreen(window: HWND, screen: RECT) -> bool {
         && bounds.bottom >= screen.bottom
 }
 
-#[derive(Default)]
-struct Scan {
-    windows: Vec<(PathBuf, AppWindow, bool)>,
-    paths: HashMap<u32, Option<PathBuf>>,
-    buffer: Vec<u16>,
-}
-
 fn scan_apps(pins: &[PathBuf]) -> Vec<App> {
-    let mut scan = Scan::default();
-    unsafe { EnumWindows(Some(scan_window), (&mut scan as *mut Scan) as LPARAM) };
     let mut apps: Vec<App> = Vec::new();
     for path in pins {
         if path.is_absolute()
@@ -581,14 +572,20 @@ fn scan_apps(pins: &[PathBuf]) -> Vec<App> {
         }
     }
     let pin_count = apps.len();
-    for (path, window, launchable) in scan.windows {
+    for discovered in window_inventory::scan(false).unwrap_or_default() {
+        let path = discovered.executable;
+        let window = AppWindow {
+            handle: discovered.handle,
+            pid: discovered.pid,
+            title: discovered.title,
+        };
         if let Some(app) = apps
             .iter_mut()
             .find(|app| same_executable(&app.path, &path))
         {
             app.windows.push(window);
         } else {
-            let mut app = App::new(path, launchable);
+            let mut app = App::new(path, !discovered.hosted);
             app.windows.push(window);
             apps.push(app);
         }
@@ -600,95 +597,6 @@ fn scan_apps(pins: &[PathBuf]) -> Vec<App> {
             .then_with(|| left.path.cmp(&right.path))
     });
     apps
-}
-
-unsafe extern "system" fn scan_window(window: HWND, data: LPARAM) -> i32 {
-    let mut pid = 0;
-    let mut title = [0u16; 512];
-    let len = unsafe {
-        if IsWindowVisible(window) == 0 || window == GetShellWindow() {
-            return 1;
-        }
-        let styles = GetWindowLongW(window, GWL_EXSTYLE) as u32;
-        if styles & WS_EX_APPWINDOW == 0
-            && (styles & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) != 0
-                || !GetWindow(window, GW_OWNER).is_null())
-        {
-            return 1;
-        }
-        GetWindowThreadProcessId(window, &mut pid);
-        GetWindowTextW(window, title.as_mut_ptr(), title.len() as i32)
-    };
-    if pid == 0 || len == 0 {
-        return 1;
-    }
-    let mut cloaked = 0u32;
-    unsafe {
-        DwmGetWindowAttribute(
-            window,
-            DWMWA_CLOAKED as u32,
-            (&mut cloaked as *mut u32).cast(),
-            size_of::<u32>() as u32,
-        )
-    };
-    if cloaked != 0 {
-        return 1;
-    }
-    let scan = unsafe { &mut *(data as *mut Scan) };
-    let Some(path) = scan
-        .paths
-        .entry(pid)
-        .or_insert_with(|| executable_path(pid, &mut scan.buffer))
-        .clone()
-    else {
-        return 1;
-    };
-    let hosted = path
-        .file_name()
-        .is_some_and(|name| name.eq_ignore_ascii_case("ApplicationFrameHost.exe"));
-    let path = if hosted {
-        let mut child = (pid, 0u32);
-        unsafe {
-            EnumChildWindows(
-                window,
-                Some(find_app_child),
-                (&mut child as *mut (u32, u32)) as LPARAM,
-            )
-        };
-        let Some(path) = scan
-            .paths
-            .entry(child.1)
-            .or_insert_with(|| executable_path(child.1, &mut scan.buffer))
-            .clone()
-        else {
-            return 1;
-        };
-        path
-    } else {
-        path
-    };
-    let title = String::from_utf16_lossy(&title[..len as usize]);
-    scan.windows.push((
-        path,
-        AppWindow {
-            handle: window,
-            pid,
-            title,
-        },
-        !hosted,
-    ));
-    1
-}
-
-unsafe extern "system" fn find_app_child(window: HWND, data: LPARAM) -> i32 {
-    let state = unsafe { &mut *(data as *mut (u32, u32)) };
-    let mut pid = 0;
-    unsafe { GetWindowThreadProcessId(window, &mut pid) };
-    if pid != 0 && pid != state.0 {
-        state.1 = pid;
-        return 0;
-    }
-    1
 }
 
 fn select_window(window: &AppWindow, minimize: bool) {
