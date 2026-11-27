@@ -47,7 +47,7 @@ impl ThemeFile {
         Ok(theme)
     }
 
-    fn into_draft(self, directory: &Path) -> Result<Draft> {
+    fn into_draft(self, directory: &Path) -> Result<(Draft, Option<PathBuf>)> {
         let preset = PRESETS
             .into_iter()
             .find(|preset| preset.id == self.base)
@@ -58,6 +58,7 @@ impl ThemeFile {
         draft.apps = self.apps.unwrap_or(preset.apps);
         draft.system = self.system.unwrap_or(preset.system);
         draft.fit = self.position.unwrap_or(WallpaperPosition::Fill);
+        let mut picture_path = None;
         match self.wallpaper {
             Some(WallpaperFile::Pattern { color: Some(color) }) => {
                 draft.wallpaper.pattern_color = color;
@@ -67,14 +68,15 @@ impl ThemeFile {
                 draft.wallpaper.select(WallpaperMode::Solid);
             }
             Some(WallpaperFile::Picture { path }) => {
-                let path = directory.join(path);
-                let picture = CustomWallpaper::load(&path)
-                    .map_err(|error| format!("無法讀取桌布 {}。{error}", path.display()))?;
+                let resolved = directory.join(&path);
+                let picture = CustomWallpaper::load(&resolved)
+                    .map_err(|error| format!("無法讀取桌布 {}。{error}", resolved.display()))?;
                 draft.wallpaper.set_picture(picture);
+                picture_path = Some(path);
             }
             _ => {}
         }
-        Ok(draft)
+        Ok((draft, picture_path))
     }
 }
 
@@ -134,15 +136,30 @@ impl ThemeLibrary {
     }
 }
 
-pub fn load_custom(path: &Path) -> Result<Draft> {
-    let path = std::path::absolute(path)?;
-    let directory = path.parent().ok_or("請選擇 WinBind JSON 主題檔")?;
-    ThemeFile::read(&path)
-        .and_then(|theme| theme.into_draft(directory))
-        .map_err(|error| file_error(&path, &error).into())
+pub struct SavedTheme {
+    pub path: PathBuf,
+    pub draft: Draft,
+    picture_path: Option<PathBuf>,
 }
 
-pub fn save_custom(path: &Path, draft: &Draft) -> Result<String> {
+pub fn load_custom(path: &Path) -> Result<SavedTheme> {
+    let path = std::path::absolute(path)?;
+    let directory = path.parent().ok_or("請選擇 WinBind JSON 主題檔")?;
+    let (draft, picture_path) = ThemeFile::read(&path)
+        .and_then(|theme| theme.into_draft(directory))
+        .map_err(|error| file_error(&path, &error))?;
+    Ok(SavedTheme {
+        path,
+        draft,
+        picture_path,
+    })
+}
+
+pub fn save_custom(
+    path: &Path,
+    draft: &Draft,
+    previous: Option<&SavedTheme>,
+) -> Result<SavedTheme> {
     let path = std::path::absolute(path)?;
     if !path
         .extension()
@@ -151,13 +168,10 @@ pub fn save_custom(path: &Path, draft: &Draft) -> Result<String> {
         return Err("請使用 .json 作為主題副檔名".into());
     }
     let directory = path.parent().ok_or("請選擇主題檔的儲存位置")?;
-    let name = checked_name(
-        path.file_stem()
-            .and_then(|stem| stem.to_str())
-            .ok_or("請輸入有效的主題檔名")?,
-    )?;
+    let name = checked_name(&draft.name)?;
 
     let mut assets = None;
+    let mut picture_path = None;
     let wallpaper = match draft.wallpaper.mode() {
         WallpaperMode::Pattern => WallpaperFile::Pattern {
             color: Some(draft.wallpaper.pattern_color),
@@ -166,19 +180,31 @@ pub fn save_custom(path: &Path, draft: &Draft) -> Result<String> {
             color: draft.wallpaper.solid_color,
         },
         WallpaperMode::Picture => {
-            let folder = tempfile::Builder::new()
-                .prefix("wallpaper-")
-                .tempdir_in(directory)?;
-            let filename = "wallpaper.png";
-            draft
-                .wallpaper
-                .picture()
-                .expect("selected wallpaper picture")
-                .pixels
-                .save(folder.path().join(filename))?;
-            let path = PathBuf::from(folder.path().file_name().expect("wallpaper folder name"))
-                .join(filename);
-            assets = Some(folder);
+            let reusable = previous
+                .filter(|previous| {
+                    previous.path == path && previous.draft.wallpaper.same_picture(&draft.wallpaper)
+                })
+                .and_then(|previous| previous.picture_path.as_ref())
+                .filter(|asset| directory.join(asset).is_file());
+            let path = if let Some(asset) = reusable {
+                asset.clone()
+            } else {
+                let folder = tempfile::Builder::new()
+                    .prefix("wallpaper-")
+                    .tempdir_in(directory)?;
+                let filename = "wallpaper.png";
+                draft
+                    .wallpaper
+                    .picture()
+                    .expect("selected wallpaper picture")
+                    .pixels
+                    .save(folder.path().join(filename))?;
+                let path = PathBuf::from(folder.path().file_name().expect("wallpaper folder name"))
+                    .join(filename);
+                assets = Some(folder);
+                path
+            };
+            picture_path = Some(path.clone());
             WallpaperFile::Picture { path }
         }
     };
@@ -198,10 +224,16 @@ pub fn save_custom(path: &Path, draft: &Draft) -> Result<String> {
     if let Some(folder) = assets {
         let _ = folder.keep();
     }
-    Ok(file.name)
+    let mut draft = draft.clone();
+    draft.name = file.name;
+    Ok(SavedTheme {
+        path,
+        draft,
+        picture_path,
+    })
 }
 
-fn checked_name(name: &str) -> Result<&str> {
+pub fn checked_name(name: &str) -> Result<&str> {
     let name = name.trim();
     if name.is_empty() || name.chars().any(char::is_control) {
         return Err("主題名稱必須包含文字且不能含有控制字元".into());
@@ -238,7 +270,7 @@ mod tests {
         assert_eq!(library.errors.len(), 1);
         assert!(library.errors[0].contains("invalid.json"));
 
-        let draft = load_custom(&path)?;
+        let draft = load_custom(&path)?.draft;
         assert!(draft.preset.id == PresetId::Tide);
         assert!(draft.apps == Mode::Dark && draft.system == Mode::Dark);
         assert_eq!(draft.accent, [143, 205, 136]);
@@ -259,20 +291,27 @@ mod tests {
             r#"{"name":"自訂圖片","position":"center","wallpaper":{"mode":"picture","path":"圖片 assets/桌布.png"}}"#,
         )?;
 
-        let draft = load_custom(&source)?;
+        let saved = load_custom(&source)?;
+        let mut draft = saved.draft.clone();
         assert!(draft.preset.id == PresetId::Platinum);
         assert!(draft.fit == WallpaperPosition::Center);
         assert_eq!(draft.wallpaper.picture().unwrap().pixels, pixels);
 
+        draft.name = "更名後的圖片主題".into();
+        let updated = save_custom(&source, &draft, Some(&saved))?;
+        assert_eq!(updated.picture_path, saved.picture_path);
+        assert_eq!(load_custom(&source)?.draft.name, draft.name);
+
         let export_dir = folder.path().join("export");
         fs::create_dir(&export_dir)?;
-        assert_eq!(
-            save_custom(&export_dir.join("自訂圖片.json"), &draft)?,
-            "自訂圖片"
-        );
+        let filename = "自訂圖片.json";
+        let copy = save_custom(&export_dir.join(filename), &draft, Some(&updated))?;
+        assert_ne!(copy.picture_path, updated.picture_path);
+        assert!(export_dir.join(copy.picture_path.unwrap()).is_file());
         let moved_dir = folder.path().join("moved");
         fs::rename(export_dir, &moved_dir)?;
-        let draft = load_custom(&moved_dir.join("自訂圖片.json"))?;
+        let draft = load_custom(&moved_dir.join(filename))?.draft;
+        assert_eq!(draft.name, "更名後的圖片主題");
         assert!(draft.wallpaper.mode() == WallpaperMode::Picture);
         assert!(draft.fit == WallpaperPosition::Center);
         assert_eq!(draft.wallpaper.picture().unwrap().pixels, pixels);
@@ -284,12 +323,15 @@ mod tests {
         let folder = tempfile::tempdir()?;
         let path = folder.path().join("edited.json");
         let mut draft = Draft::new(PRESETS[2]);
+        draft.name = "  自訂潮汐  ".into();
         draft.apps = Mode::Light;
         draft.accent = [1, 2, 3];
         draft.wallpaper.pattern_color = [10, 20, 30];
-        save_custom(&path, &draft)?;
-        let mut loaded = load_custom(&path)?;
-        assert_eq!(loaded.name, "edited");
+        save_custom(&path, &draft, None)?;
+        let saved = load_custom(&path)?;
+        let mut loaded = saved.draft.clone();
+        assert_eq!(loaded.name, "自訂潮汐");
+        assert!(draft.same_settings(&loaded));
         assert!(loaded.preset.id == draft.preset.id);
         assert!(loaded.apps == Mode::Light && loaded.system == Mode::Dark);
         assert_eq!(loaded.accent, draft.accent);
@@ -298,10 +340,25 @@ mod tests {
 
         loaded.wallpaper.select(WallpaperMode::Solid);
         loaded.wallpaper.solid_color = [40, 50, 60];
-        save_custom(&path, &loaded)?;
-        let loaded = load_custom(&path)?;
+        assert!(!loaded.same_settings(&saved.draft));
+        save_custom(&path, &loaded, Some(&saved))?;
+        let loaded = load_custom(&path)?.draft;
         assert!(loaded.wallpaper.mode() == WallpaperMode::Solid);
         assert_eq!(loaded.wallpaper.solid_color, [40, 50, 60]);
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_display_name_leaves_the_existing_theme_intact() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("theme.json");
+        let saved = save_custom(&path, &Draft::new(PRESETS[0]), None)?;
+        let mut draft = saved.draft.clone();
+        draft.name = "  ".into();
+        assert!(save_custom(&path, &draft, Some(&saved)).is_err());
+        draft.name = "invalid\nname".into();
+        assert!(save_custom(&path, &draft, Some(&saved)).is_err());
+        assert!(load_custom(&path)?.draft.same_settings(&saved.draft));
         Ok(())
     }
 }

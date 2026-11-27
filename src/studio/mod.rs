@@ -1,38 +1,44 @@
 mod applications;
+mod editor;
 mod preview;
 mod style;
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    thread,
-};
+use std::{fs, thread};
 
 use eframe::egui::*;
 
 use crate::theme::{
-    self, CustomWallpaper, Draft, Mode, PRESETS, ThemeLibrary, WallpaperMode, WallpaperPosition,
+    self, Draft, PRESETS, SavedTheme, ThemeLibrary, WallpaperMode, WallpaperPosition,
 };
 
 use applications::AppStudio;
-use preview::{draw_windows, paint_desktop, paint_wallpaper, picture_texture, texture};
+use editor::DraftAction;
+use preview::{draw_windows, paint_desktop, paint_wallpaper, texture};
 use style::{
     BACKGROUND, BRAND, CONTROL, ERROR, HIGHLIGHT, LINE, MUTED, SELECTED, TEXT, bevel, card,
     configure, panel, window_title,
 };
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Desktop,
+    ThemeEditor,
+    Applications,
+}
+
 pub struct Studio {
-    selected: usize,
-    custom_path: Option<PathBuf>,
+    saved_theme: Option<SavedTheme>,
     custom_themes: ThemeLibrary,
     draft: Draft,
+    pending_action: Option<DraftAction>,
+    allow_close: bool,
     textures: Vec<TextureHandle>,
     pattern_texture: Option<TextureHandle>,
     picture_texture: Option<TextureHandle>,
     apply_job: Option<thread::JoinHandle<theme::Result<()>>>,
     status: Option<(String, bool)>,
     app_studio: AppStudio,
-    applications_page: bool,
+    page: Page,
 }
 
 impl Studio {
@@ -49,17 +55,18 @@ impl Studio {
             })
             .collect();
         let mut studio = Self {
-            selected: 0,
-            custom_path: None,
+            saved_theme: None,
             custom_themes: ThemeLibrary::default(),
             draft: Draft::new(PRESETS[0]),
+            pending_action: None,
+            allow_close: false,
             textures,
             pattern_texture: None,
             picture_texture: None,
             apply_job: None,
             status: None,
             app_studio: AppStudio::new(ctx),
-            applications_page: false,
+            page: Page::Desktop,
         };
         if let Err(error) = studio.refresh_custom_themes() {
             studio.report(Err(error), "");
@@ -85,15 +92,6 @@ impl Studio {
         });
     }
 
-    fn select(&mut self, index: usize) {
-        self.selected = index;
-        self.custom_path = None;
-        self.draft = Draft::new(PRESETS[index]);
-        self.pattern_texture = None;
-        self.picture_texture = None;
-        self.status = None;
-    }
-
     fn open_windows_theme(&mut self) {
         if let Some(path) = rfd::FileDialog::new()
             .set_title("開啟 Windows 主題")
@@ -109,69 +107,9 @@ impl Studio {
         Ok(())
     }
 
-    fn load_custom_theme(&mut self, ctx: &Context, path: &Path) {
-        match theme::load_custom(path) {
-            Ok(draft) => {
-                self.selected = PRESETS
-                    .iter()
-                    .position(|preset| preset.id == draft.preset.id)
-                    .expect("loaded themes use a built-in base");
-                self.pattern_texture = (draft.wallpaper.pattern_color != draft.preset.colors[0])
-                    .then(|| pattern_texture(ctx, &draft));
-                self.picture_texture = draft
-                    .wallpaper
-                    .picture()
-                    .map(|picture| picture_texture(ctx, picture));
-                self.custom_path = Some(path.into());
-                self.draft = draft;
-                self.report(Ok(()), "已載入自訂主題。");
-            }
-            Err(error) => self.report(Err(error), ""),
-        }
-    }
-
-    fn save_custom_theme(&mut self) {
-        let Some(path) = custom_dialog()
-            .set_title("儲存目前主題")
-            .set_file_name("自訂主題.json")
-            .save_file()
-        else {
-            return;
-        };
-        match theme::save_custom(&path, &self.draft) {
-            Ok(name) => {
-                self.draft.name = name;
-                self.custom_path = Some(path);
-                let result = self.refresh_custom_themes();
-                self.report(result, "已儲存自訂主題。");
-            }
-            Err(error) => self.report(Err(error), ""),
-        }
-    }
-
-    fn choose_wallpaper(&mut self, ctx: &Context) -> bool {
-        let Some(path) = rfd::FileDialog::new()
-            .set_title("選擇桌布")
-            .add_filter("圖片", &["png", "jpg", "jpeg", "bmp"])
-            .pick_file()
-        else {
-            return false;
-        };
-        match CustomWallpaper::load(&path) {
-            Ok(wallpaper) => {
-                self.picture_texture = Some(picture_texture(ctx, &wallpaper));
-                self.draft.wallpaper.set_picture(wallpaper);
-                true
-            }
-            Err(error) => {
-                self.status = Some((format!("無法讀取桌布。{error}"), true));
-                false
-            }
-        }
-    }
-
     fn start_apply(&mut self, ctx: &Context) {
-        let draft = self.draft.clone();
+        let mut draft = self.draft.clone();
+        draft.name = draft.name.trim().into();
         let ctx = ctx.clone();
         self.status = Some(("正在產生 Windows 主題…".into(), false));
         self.apply_job = Some(thread::spawn(move || {
@@ -191,13 +129,14 @@ impl Studio {
                     bevel(ui.painter(), rect, BRAND);
                     draw_windows(ui.painter(), rect.center(), 6.0, HIGHLIGHT);
                     ui.separator();
-                    let previous_page = self.applications_page;
-                    ui.selectable_value(&mut self.applications_page, false, "桌面外觀");
-                    ui.selectable_value(&mut self.applications_page, true, "應用程式換膚");
-                    if previous_page != self.applications_page {
-                        self.app_studio.set_visible(self.applications_page);
+                    let previous_page = self.page;
+                    ui.selectable_value(&mut self.page, Page::Desktop, "桌面外觀");
+                    ui.selectable_value(&mut self.page, Page::ThemeEditor, "主題編輯器");
+                    ui.selectable_value(&mut self.page, Page::Applications, "應用程式換膚");
+                    if previous_page != self.page {
+                        self.app_studio.set_visible(self.page == Page::Applications);
                     }
-                    if !self.applications_page {
+                    if self.page == Page::Desktop {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             ui.add_enabled_ui(enabled, |ui| {
                                 if ui.button("開啟 Windows 主題…").clicked() {
@@ -217,7 +156,12 @@ impl Studio {
     }
 
     fn desktop(&self, ui: &mut Ui) {
-        let title = format!("Windows 桌面預覽 · {}", self.draft.name);
+        let name = self.draft.name.trim();
+        let title = if name.is_empty() {
+            "Windows 桌面預覽".into()
+        } else {
+            format!("Windows 桌面預覽 · {name}")
+        };
         panel(ui, &title, |ui| {
             let width = ui.available_width();
             let height = (width * 0.59).clamp(235.0, 315.0);
@@ -227,118 +171,17 @@ impl Studio {
                 WallpaperMode::Picture => self.picture_texture.as_ref(),
                 WallpaperMode::Solid => None,
             };
-            let wallpaper = custom_texture.unwrap_or(&self.textures[self.selected]);
+            let wallpaper = custom_texture.unwrap_or_else(|| {
+                let index = PRESETS
+                    .iter()
+                    .position(|preset| preset.id == self.draft.preset.id)
+                    .expect("drafts use a built-in base");
+                &self.textures[index]
+            });
             paint_desktop(ui.painter(), rect, wallpaper, &self.draft);
             ui.painter()
                 .rect_stroke(rect, 0, Stroke::new(1.0_f32, LINE), StrokeKind::Inside);
         });
-    }
-
-    fn customize(&mut self, ui: &mut Ui, enabled: bool) {
-        panel(ui, "調整外觀", |ui| {
-            ui.spacing_mut().item_spacing.y = 12.0;
-            ui.add_enabled_ui(enabled, |ui| {
-                mode_selector(ui, "Windows 模式", &mut self.draft.system);
-                mode_selector(ui, "應用程式模式", &mut self.draft.apps);
-                ui.add_space(6.0);
-                color_selector(ui, "強調色", &mut self.draft.accent);
-                ui.add_space(5.0);
-                ui.separator();
-                ui.add_space(4.0);
-                self.wallpaper_controls(ui);
-            });
-            ui.add_space(12.0);
-            ui.vertical_centered(|ui| {
-                let apply = Button::new(RichText::new("套用至 Windows").strong())
-                    .fill(SELECTED)
-                    .stroke(Stroke::new(2.0_f32, BRAND))
-                    .min_size(vec2(ui.available_width(), 40.0));
-                if ui.add_enabled(enabled, apply).clicked() {
-                    self.start_apply(ui.ctx());
-                }
-            });
-        });
-    }
-
-    fn wallpaper_controls(&mut self, ui: &mut Ui) {
-        let mut changed = false;
-        let mut choose_picture = false;
-        ui.horizontal_wrapped(|ui| {
-            for (mode, label) in [
-                (WallpaperMode::Pattern, "內建圖案"),
-                (WallpaperMode::Solid, "純色桌布"),
-                (WallpaperMode::Picture, "圖片"),
-            ] {
-                if ui
-                    .selectable_label(self.draft.wallpaper.mode() == mode, label)
-                    .clicked()
-                {
-                    if mode == WallpaperMode::Picture && self.draft.wallpaper.picture().is_none() {
-                        choose_picture = true;
-                    } else {
-                        changed |= self.draft.wallpaper.select(mode);
-                    }
-                }
-            }
-        });
-        if choose_picture {
-            changed |= self.choose_wallpaper(ui.ctx());
-        }
-        match self.draft.wallpaper.mode() {
-            WallpaperMode::Pattern => {
-                let color = &mut self.draft.wallpaper.pattern_color;
-                if color_selector(ui, "圖案主色", color) {
-                    self.pattern_texture = (*color != self.draft.preset.colors[0])
-                        .then(|| pattern_texture(ui.ctx(), &self.draft));
-                    changed = true;
-                }
-            }
-            WallpaperMode::Solid => {
-                changed |= color_selector(ui, "桌布顏色", &mut self.draft.wallpaper.solid_color);
-            }
-            WallpaperMode::Picture => {
-                let picture = self
-                    .draft
-                    .wallpaper
-                    .picture()
-                    .expect("selected wallpaper picture");
-                let replace = ui
-                    .horizontal(|ui| {
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let replace = ui.button("更換圖片…").clicked();
-                            ui.add(
-                                Label::new(RichText::new(&picture.name).color(MUTED)).truncate(),
-                            )
-                            .on_hover_text(&picture.name);
-                            replace
-                        })
-                        .inner
-                    })
-                    .inner;
-                if replace {
-                    changed |= self.choose_wallpaper(ui.ctx());
-                }
-            }
-        }
-        ui.add_enabled_ui(self.draft.wallpaper.mode() != WallpaperMode::Solid, |ui| {
-            ui.horizontal(|ui| {
-                ui.label("顯示方式");
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ComboBox::from_id_salt("wallpaper_fit")
-                        .selected_text(self.draft.fit.label())
-                        .width(100.0)
-                        .show_ui(ui, |ui| {
-                            for fit in WallpaperPosition::ALL {
-                                ui.selectable_value(&mut self.draft.fit, fit, fit.label());
-                            }
-                        });
-                });
-            });
-        });
-        if changed {
-            self.status = None;
-            ui.ctx().request_repaint();
-        }
     }
 
     fn gallery(&mut self, ui: &mut Ui, enabled: bool) {
@@ -346,7 +189,8 @@ impl Studio {
             ui.add_enabled_ui(enabled, |ui| {
                 ui.columns(PRESETS.len(), |columns| {
                     for (index, (ui, preset)) in columns.iter_mut().zip(PRESETS).enumerate() {
-                        let selected = self.custom_path.is_none() && self.selected == index;
+                        let selected =
+                            self.saved_theme.is_none() && self.draft.preset.id == preset.id;
                         let width = ui.available_width();
                         let (rect, response) =
                             ui.allocate_exact_size(vec2(width, 105.0), Sense::click());
@@ -401,8 +245,8 @@ impl Studio {
                                 preset.name,
                             )
                         });
-                        if response.clicked() && !selected {
-                            self.select(index);
+                        if response.clicked() && (!selected || self.has_unsaved_changes()) {
+                            self.request_action(ui.ctx(), DraftAction::Preset(preset));
                         }
                     }
                 });
@@ -414,13 +258,17 @@ impl Studio {
         panel(ui, "自訂主題", |ui| {
             ui.add_enabled_ui(enabled, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button("開啟主題檔…").clicked()
-                        && let Some(path) = custom_dialog().set_title("開啟自訂主題").pick_file()
-                    {
-                        self.load_custom_theme(ui.ctx(), &path);
+                    if ui.button("開啟主題檔…").clicked() {
+                        self.pick_theme(ui.ctx());
                     }
-                    if ui.button("儲存目前主題…").clicked() {
-                        self.save_custom_theme();
+                    if ui
+                        .add_enabled(
+                            theme::checked_name(&self.draft.name).is_ok(),
+                            Button::new("儲存目前主題…"),
+                        )
+                        .clicked()
+                    {
+                        self.save_theme(true);
                     }
                     if ui.button("開啟資料夾").clicked() {
                         self.report(theme::open_custom_directory(), "已開啟自訂主題資料夾。");
@@ -431,7 +279,10 @@ impl Studio {
                     }
                 });
                 if !self.custom_themes.entries.is_empty() {
-                    let name = self.custom_path.as_ref().map(|_| self.draft.name.as_str());
+                    let name = self
+                        .saved_theme
+                        .as_ref()
+                        .map(|saved| saved.draft.name.as_str());
                     let selection = ComboBox::from_id_salt("custom_themes")
                         .selected_text(name.unwrap_or("選擇自訂主題"))
                         .width(220.0)
@@ -439,7 +290,7 @@ impl Studio {
                         .show_ui(ui, |ui| {
                             let mut selection = None;
                             for theme in &self.custom_themes.entries {
-                                let selected = self.custom_path.as_ref() == Some(&theme.path);
+                                let selected = self.saved_path() == Some(theme.path.as_path());
                                 let label = Button::selectable(selected, &theme.name).truncate();
                                 if ui
                                     .add(label)
@@ -452,7 +303,7 @@ impl Studio {
                             selection
                         });
                     if let Some(Some(path)) = selection.inner {
-                        self.load_custom_theme(ui.ctx(), &path);
+                        self.request_action(ui.ctx(), DraftAction::Open(path));
                     }
                 }
                 if !self.custom_themes.errors.is_empty() {
@@ -468,11 +319,36 @@ impl Studio {
             });
         });
     }
+
+    fn preview_and_controls(&mut self, ui: &mut Ui, enabled: bool) {
+        ui.horizontal_top(|ui| {
+            let gap = ui.spacing().item_spacing.x;
+            let editor_width = (ui.available_width() * 0.36).max(287.0);
+            let preview_width = ui.available_width() - editor_width - gap;
+            ui.allocate_ui_with_layout(
+                vec2(preview_width, 0.0),
+                Layout::top_down(Align::Min),
+                |ui| {
+                    ui.set_width(preview_width);
+                    self.desktop(ui);
+                },
+            );
+            ui.allocate_ui_with_layout(
+                vec2(editor_width, 0.0),
+                Layout::top_down(Align::Min),
+                |ui| {
+                    ui.set_width(editor_width);
+                    self.customize(ui, enabled);
+                },
+            );
+        });
+    }
 }
 
 impl eframe::App for Studio {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.finish_apply();
+        self.check_close(ctx);
         let enabled = self.apply_job.is_none();
         if !enabled {
             ctx.request_repaint_after(std::time::Duration::from_millis(80));
@@ -489,7 +365,7 @@ impl eframe::App for Studio {
             .show(ctx, |ui| {
                 self.header(ui, enabled);
                 ui.add_space(8.0);
-                if !self.applications_page
+                if self.page != Page::Applications
                     && let Some((status, error)) = &self.status
                 {
                     card()
@@ -501,40 +377,25 @@ impl eframe::App for Studio {
                     ui.add_space(7.0);
                 }
                 ScrollArea::vertical()
-                    .id_salt(self.applications_page)
+                    .id_salt(self.page as u8)
                     .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        if self.applications_page {
-                            self.app_studio.show(ui);
-                            return;
+                    .show(ui, |ui| match self.page {
+                        Page::Desktop => {
+                            self.preview_and_controls(ui, enabled);
+                            ui.add_space(7.0);
+                            self.gallery(ui, enabled);
+                            ui.add_space(7.0);
+                            self.custom_gallery(ui, enabled);
                         }
-                        ui.horizontal_top(|ui| {
-                            let gap = ui.spacing().item_spacing.x;
-                            let editor_width = (ui.available_width() * 0.32).max(257.0);
-                            let preview_width = ui.available_width() - editor_width - gap;
-                            ui.allocate_ui_with_layout(
-                                vec2(preview_width, 0.0),
-                                Layout::top_down(Align::Min),
-                                |ui| {
-                                    ui.set_width(preview_width);
-                                    self.desktop(ui);
-                                },
-                            );
-                            ui.allocate_ui_with_layout(
-                                vec2(editor_width, 0.0),
-                                Layout::top_down(Align::Min),
-                                |ui| {
-                                    ui.set_width(editor_width);
-                                    self.customize(ui, enabled);
-                                },
-                            );
-                        });
-                        ui.add_space(7.0);
-                        self.gallery(ui, enabled);
-                        ui.add_space(7.0);
-                        self.custom_gallery(ui, enabled);
+                        Page::ThemeEditor => {
+                            self.editor_toolbar(ui, enabled);
+                            ui.add_space(7.0);
+                            self.preview_and_controls(ui, enabled);
+                        }
+                        Page::Applications => self.app_studio.show(ui),
                     });
             });
+        self.confirm_unsaved_changes(ctx);
     }
 }
 
@@ -544,38 +405,4 @@ fn custom_dialog() -> rfd::FileDialog {
         Ok(directory) if fs::create_dir_all(&directory).is_ok() => dialog.set_directory(directory),
         _ => dialog,
     }
-}
-
-fn pattern_texture(ctx: &Context, draft: &Draft) -> TextureHandle {
-    let pixels = theme::artwork(draft.preset, draft.wallpaper.pattern_color, 640, 360);
-    texture(ctx, "wallpaper_pattern", &pixels)
-}
-
-fn mode_selector(ui: &mut Ui, label: &str, current: &mut Mode) {
-    ui.horizontal(|ui| {
-        ui.label(label);
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            for mode in [Mode::Dark, Mode::Light] {
-                ui.selectable_value(current, mode, mode.label());
-            }
-        });
-    });
-}
-
-fn color_selector(ui: &mut Ui, label: &str, color: &mut [u8; 3]) -> bool {
-    ui.horizontal(|ui| {
-        ui.label(label);
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let changed = ui.color_edit_button_srgb(color).changed();
-            let [r, g, b] = *color;
-            ui.label(
-                RichText::new(format!("#{r:02X}{g:02X}{b:02X}"))
-                    .monospace()
-                    .color(MUTED),
-            );
-            changed
-        })
-        .inner
-    })
-    .inner
 }

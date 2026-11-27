@@ -49,6 +49,22 @@ impl Wallpaper {
         self.picture = Some(Arc::new(picture));
         self.mode = WallpaperMode::Picture;
     }
+
+    pub(super) fn same_picture(&self, other: &Self) -> bool {
+        self.picture
+            .as_ref()
+            .zip(other.picture.as_ref())
+            .is_some_and(|(a, b)| Arc::ptr_eq(a, b))
+    }
+
+    pub(super) fn same_settings(&self, other: &Self) -> bool {
+        self.mode == other.mode
+            && match self.mode {
+                WallpaperMode::Pattern => self.pattern_color == other.pattern_color,
+                WallpaperMode::Solid => self.solid_color == other.solid_color,
+                WallpaperMode::Picture => self.same_picture(other),
+            }
+    }
 }
 
 pub struct CustomWallpaper {

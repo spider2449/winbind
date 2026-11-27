@@ -5,7 +5,10 @@ mod windows;
 use serde::{Deserialize, Serialize};
 use winbind_skin::platinum;
 
-pub use custom::{ThemeLibrary, custom_directory, load_custom, open_custom_directory, save_custom};
+pub use custom::{
+    SavedTheme, ThemeLibrary, checked_name, custom_directory, load_custom, open_custom_directory,
+    save_custom,
+};
 pub use wallpaper::{CustomWallpaper, Wallpaper, WallpaperMode, artwork};
 pub use windows::{apply, open_theme, personalization};
 
@@ -178,5 +181,62 @@ impl Draft {
             fit: WallpaperPosition::Fill,
             wallpaper: Wallpaper::new(preset.colors[0]),
         }
+    }
+
+    pub fn change_base(&mut self, preset: Preset) {
+        if self.accent == self.preset.accent {
+            self.accent = preset.accent;
+        }
+        if self.apps == self.preset.apps {
+            self.apps = preset.apps;
+        }
+        if self.system == self.preset.system {
+            self.system = preset.system;
+        }
+        if self.wallpaper.pattern_color == self.preset.colors[0] {
+            self.wallpaper.pattern_color = preset.colors[0];
+        }
+        if self.wallpaper.solid_color == self.preset.colors[0] {
+            self.wallpaper.solid_color = preset.colors[0];
+        }
+        self.preset = preset;
+    }
+
+    pub fn same_settings(&self, other: &Self) -> bool {
+        self.preset.id == other.preset.id
+            && self.name.trim() == other.name.trim()
+            && self.accent == other.accent
+            && self.apps == other.apps
+            && self.system == other.system
+            && self.fit == other.fit
+            && self.wallpaper.same_settings(&other.wallpaper)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn changing_base_updates_default_colors_and_preserves_custom_values() {
+        let mut draft = Draft::new(PRESETS[0]);
+        draft.name = "自訂主題".into();
+        draft.accent = [1, 2, 3];
+        draft.system = Mode::Dark;
+        draft.fit = WallpaperPosition::Center;
+        draft.wallpaper.pattern_color = [4, 5, 6];
+
+        draft.change_base(PRESETS[4]);
+        assert_eq!(draft.name, "自訂主題");
+        assert!(draft.preset.id == PRESETS[4].id);
+        assert_eq!(draft.accent, [1, 2, 3]);
+        assert!(draft.system == Mode::Dark);
+        assert!(draft.fit == WallpaperPosition::Center);
+        assert_eq!(draft.wallpaper.pattern_color, [4, 5, 6]);
+        assert_eq!(draft.wallpaper.solid_color, PRESETS[4].colors[0]);
+
+        draft.change_base(PRESETS[1]);
+        assert!(draft.apps == Mode::Dark);
+        assert_eq!(draft.wallpaper.solid_color, PRESETS[1].colors[0]);
     }
 }
