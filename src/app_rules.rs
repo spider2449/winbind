@@ -136,6 +136,11 @@ impl AppRules {
             _ => None,
         }
     }
+
+    pub fn has_active_skins(&self) -> bool {
+        self.enabled
+            && (self.retro_captions || self.rules.iter().any(|rule| rule.scope != Scope::Excluded))
+    }
 }
 
 pub fn same_executable(left: &Path, right: &Path) -> bool {

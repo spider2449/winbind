@@ -5,7 +5,7 @@ use std::{
     path::PathBuf,
 };
 
-use winbind_skin::app_rules::{self, AppRules, CONTROL_STATUS, Scope};
+use winbind_skin::app_rules::{self, AppRules, CONTROL_STATUS, Rule, Scope};
 use windows_sys::Win32::{
     Foundation::{CloseHandle, HWND, LPARAM},
     Graphics::Dwm::{
@@ -18,11 +18,14 @@ use windows_sys::Win32::{
     },
     UI::WindowsAndMessaging::{
         EnumWindows, GA_ROOTOWNER, GWL_STYLE, GetAncestor, GetPropW, GetWindowLongW,
-        GetWindowTextW, GetWindowThreadProcessId, IsWindow, IsWindowVisible, WS_CAPTION,
+        GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, WS_CAPTION,
     },
 };
 
-use crate::{caption_skin::CaptionSkins, list_skin::ListSkins};
+use crate::{
+    caption_skin::{CaptionSkins, FrameInput},
+    list_skin::ListSkins,
+};
 
 const ATTRIBUTES: [i32; 3] = [DWMWA_CAPTION_COLOR, DWMWA_BORDER_COLOR, DWMWA_TEXT_COLOR];
 const COLOR_DEFAULT: u32 = u32::MAX;
@@ -31,7 +34,7 @@ struct AppWindow {
     handle: HWND,
     pid: u32,
     listed: bool,
-    info: WindowInfo,
+    title: String,
 }
 
 #[derive(Clone, PartialEq)]
@@ -67,33 +70,49 @@ impl AppWindows {
         self.captions.has_visible_overlay()
     }
 
-    pub fn refresh(&mut self, rules: &AppRules) -> Vec<WindowInfo> {
+    pub fn refresh(&mut self, rules: &AppRules, visible: bool) -> Vec<WindowInfo> {
         let high_contrast = rules.enabled && app_rules::high_contrast();
         let mut scan = WindowScan {
+            rules,
             retro: rules.enabled && rules.retro_captions && !high_contrast,
-            ..Default::default()
+            processes: HashMap::new(),
+            path_buffer: Vec::new(),
+            windows: Vec::new(),
         };
-        unsafe {
-            EnumWindows(Some(collect_window), &mut scan as *mut WindowScan as LPARAM);
+        if visible || (!high_contrast && rules.has_active_skins()) {
+            unsafe {
+                EnumWindows(Some(collect_window), &mut scan as *mut WindowScan as LPARAM);
+            }
         }
         let mut active_frames = HashSet::new();
         let mut active_lists = HashSet::new();
         let mut active_captions = HashSet::new();
-        for window in &mut scan.windows {
-            let rule = rules.for_executable(&window.info.executable);
-            let excluded = rule.is_some_and(|rule| rule.scope == Scope::Excluded);
+        let mut caption_input = None;
+        let mut windows = Vec::new();
+        for window in scan.windows {
+            let Some(process) = scan.processes.get(&window.pid).and_then(Option::as_ref) else {
+                continue;
+            };
+            let scope = process.rule.map(|rule| rule.scope);
+            let excluded = scope == Some(Scope::Excluded);
             let retro = scan.retro && !excluded;
             let coverage = if retro {
                 active_captions.insert(window.handle);
-                self.captions
-                    .sync(window.handle, window.pid, &window.info.title)
+                self.captions.sync(
+                    window.handle,
+                    window.pid,
+                    &window.title,
+                    *caption_input.get_or_insert_with(FrameInput::read),
+                )
             } else {
                 None
             };
             let colors = coverage
                 .and_then(|coverage| coverage.frame_colors())
                 .or_else(|| {
-                    rule.filter(|_| window.listed && rules.enabled && !high_contrast && !excluded)
+                    process
+                        .rule
+                        .filter(|_| window.listed && rules.enabled && !high_contrast && !excluded)
                         .map(|rule| rule.skin.colors().map(Some))
                 });
             let frame = colors.is_some_and(|colors| {
@@ -103,17 +122,24 @@ impl AppWindows {
             if !window.listed {
                 continue;
             }
-            let controls = if !high_contrast && let Some(skin) = rules.control_skin(rule) {
+            let controls = if !high_contrast && let Some(skin) = rules.control_skin(process.rule) {
                 let list = self
                     .lists
                     .apply(window.handle, window.pid, skin, &mut active_lists);
-                let plugin = unsafe { GetPropW(window.handle, CONTROL_STATUS) as usize };
+                let plugin = if visible {
+                    unsafe { GetPropW(window.handle, CONTROL_STATUS) as usize }
+                } else {
+                    0
+                };
                 plugin | (usize::from(list) << 1)
             } else {
                 0
             };
-            let Some(rule) = rule else {
-                window.info.status = match (coverage, controls & 6) {
+            if !visible {
+                continue;
+            }
+            let status = if scope.is_none() {
+                match (coverage, controls & 6) {
                     (Some(_), 6) => "白金框架、按鈕及清單",
                     (Some(_), 4) => "白金框架及按鈕",
                     (Some(_), 2) => "白金框架及清單",
@@ -126,10 +152,8 @@ impl AppWindows {
                         "高對比模式，已暫停"
                     }
                     _ => "未設定",
-                };
-                continue;
-            };
-            window.info.status = if rule.scope == Scope::Excluded {
+                }
+            } else if excluded {
                 "已排除"
             } else if !rules.enabled {
                 "已停用"
@@ -145,10 +169,15 @@ impl AppWindows {
                     (false, 4) => "按鈕",
                     (false, 2) => "清單",
                     (false, _) if controls & 1 != 0 => "等待相容控制項",
-                    (false, _) if rule.scope == Scope::Controls => "目前無可套用的框架或控制項",
+                    (false, _) if scope == Some(Scope::Controls) => "目前無可套用的框架或控制項",
                     (false, _) => "視窗框架不可套用",
                 }
             };
+            windows.push(WindowInfo {
+                executable: process.executable.clone(),
+                title: window.title,
+                status,
+            });
         }
         self.captions.retain(&active_captions);
         self.applied.retain(|&handle, frame| {
@@ -161,12 +190,6 @@ impl AppWindows {
             false
         });
         self.lists.restore_inactive(&active_lists);
-        let mut windows: Vec<_> = scan
-            .windows
-            .into_iter()
-            .filter(|window| window.listed)
-            .map(|window| window.info)
-            .collect();
         windows.sort_by(|left, right| {
             left.title
                 .cmp(&right.title)
@@ -254,18 +277,19 @@ fn set_color(window: HWND, attribute: i32, color: u32) -> bool {
 
 pub(crate) fn is_same_window(window: HWND, pid: u32) -> bool {
     let mut owner = 0;
-    unsafe {
-        if IsWindow(window) == 0 {
-            return false;
-        }
-        GetWindowThreadProcessId(window, &mut owner) != 0 && owner == pid
-    }
+    unsafe { GetWindowThreadProcessId(window, &mut owner) != 0 && owner == pid }
 }
 
-#[derive(Default)]
-struct WindowScan {
+struct ScannedProcess<'a> {
+    executable: PathBuf,
+    rule: Option<&'a Rule>,
+}
+
+struct WindowScan<'a> {
+    rules: &'a AppRules,
     retro: bool,
-    processes: HashMap<u32, Option<PathBuf>>,
+    processes: HashMap<u32, Option<ScannedProcess<'a>>>,
+    path_buffer: Vec<u16>,
     windows: Vec<AppWindow>,
 }
 
@@ -277,42 +301,45 @@ unsafe extern "system" fn collect_window(window: HWND, state: LPARAM) -> i32 {
             return 1;
         }
         GetWindowThreadProcessId(window, &mut pid);
+        if pid == 0 || pid == std::process::id() {
+            return 1;
+        }
         GetWindowTextW(window, title.as_mut_ptr(), title.len() as i32)
     };
-    let own_window = pid == std::process::id();
-    if pid == 0 || len == 0 || own_window {
+    if len == 0 {
         return 1;
     }
-    let scan = unsafe { &mut *(state as *mut WindowScan) };
+    let scan = unsafe { &mut *(state as *mut WindowScan<'_>) };
     let listed = unsafe { GetAncestor(window, GA_ROOTOWNER) == window };
     if !listed && !scan.retro {
         return 1;
     }
-    if let Some(executable) = scan
+    if scan
         .processes
         .entry(pid)
-        .or_insert_with(|| executable_path(pid))
+        .or_insert_with(|| {
+            let executable = executable_path(pid, &mut scan.path_buffer)?;
+            let rule = scan.rules.for_executable(&executable);
+            Some(ScannedProcess { executable, rule })
+        })
+        .is_some()
     {
         scan.windows.push(AppWindow {
             handle: window,
             pid,
             listed,
-            info: WindowInfo {
-                executable: executable.clone(),
-                title: String::from_utf16_lossy(&title[..len as usize]),
-                status: "未設定",
-            },
+            title: String::from_utf16_lossy(&title[..len as usize]),
         });
     }
     1
 }
 
-fn executable_path(pid: u32) -> Option<PathBuf> {
+fn executable_path(pid: u32, buffer: &mut Vec<u16>) -> Option<PathBuf> {
     let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
     if process.is_null() {
         return None;
     }
-    let mut buffer = vec![0u16; 32768];
+    buffer.resize(32768, 0);
     let mut len = buffer.len() as u32;
     let ok = unsafe {
         let result =

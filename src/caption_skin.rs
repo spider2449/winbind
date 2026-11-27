@@ -89,7 +89,17 @@ impl Default for CaptionSkins {
 }
 
 impl CaptionSkins {
-    pub fn sync(&mut self, target: HWND, pid: u32, title: &str) -> Option<Coverage> {
+    pub fn sync(
+        &mut self,
+        target: HWND,
+        pid: u32,
+        title: &str,
+        input: FrameInput,
+    ) -> Option<Coverage> {
+        if !is_same_window(target, pid) {
+            self.windows.remove(&target);
+            return None;
+        }
         let caption = self
             .windows
             .entry(target)
@@ -101,7 +111,7 @@ impl CaptionSkins {
             caption.title = title.to_owned();
             caption.drawn = None;
         }
-        if !caption.update(target, FrameInput::read(), true) {
+        if !caption.update(target, input, true) {
             return None;
         }
         Some(if caption.geometry?.title.is_some() {
@@ -143,7 +153,7 @@ impl CaptionSkins {
 }
 
 #[derive(Clone, Copy)]
-struct FrameInput {
+pub(crate) struct FrameInput {
     active: HWND,
     under_cursor: HWND,
     cursor: POINT,
@@ -151,7 +161,7 @@ struct FrameInput {
 }
 
 impl FrameInput {
-    fn read() -> Self {
+    pub fn read() -> Self {
         let mut cursor = POINT::default();
         unsafe {
             let under_cursor = if GetCursorPos(&mut cursor) != 0 {
@@ -198,14 +208,12 @@ impl Caption {
 
     fn update(&mut self, target: HWND, input: FrameInput, refresh_geometry: bool) -> bool {
         let mut window_rect = RECT::default();
-        let hidden = !is_same_window(target, self.pid)
-            || unsafe {
-                IsIconic(target) != 0
-                    || IsWindowVisible(target) == 0
-                    || dwm_value::<u32>(target, DWMWA_CLOAKED as u32)
-                        .is_some_and(|value| value != 0)
-                    || GetWindowRect(target, &mut window_rect) == 0
-            };
+        let hidden = unsafe {
+            IsIconic(target) != 0
+                || IsWindowVisible(target) == 0
+                || dwm_value::<u32>(target, DWMWA_CLOAKED as u32).is_some_and(|value| value != 0)
+                || GetWindowRect(target, &mut window_rect) == 0
+        };
         if hidden {
             self.metrics = None;
             self.hide();

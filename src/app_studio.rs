@@ -169,9 +169,6 @@ impl Monitor {
                 let retro = rules
                     .as_ref()
                     .is_some_and(|rules| rules.enabled && rules.retro_captions);
-                let active = rules.as_ref().is_some_and(|rules| {
-                    rules.enabled && rules.rules.iter().any(|rule| rule.scope != Scope::Excluded)
-                });
                 let request = if retro {
                     let interval = if runtime.has_visible_captions() {
                         16
@@ -179,7 +176,10 @@ impl Monitor {
                         100
                     };
                     incoming.recv_timeout(Duration::from_millis(interval))
-                } else if active || visible || runtime.has_pending_lists() {
+                } else if visible
+                    || runtime.has_pending_lists()
+                    || rules.as_ref().is_some_and(AppRules::has_active_skins)
+                {
                     incoming.recv_timeout(Duration::from_secs(1))
                 } else {
                     incoming
@@ -204,7 +204,7 @@ impl Monitor {
                     continue;
                 }
                 next_scan = Instant::now() + Duration::from_secs(1);
-                let windows = runtime.refresh(rules);
+                let windows = runtime.refresh(rules, visible);
                 if visible {
                     let mut shown = snapshot.lock().unwrap();
                     if *shown != windows {
