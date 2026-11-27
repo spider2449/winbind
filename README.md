@@ -76,6 +76,14 @@ Windows 原生格式與開啟方式見 [Microsoft 的 Theme File Format](https:/
 
 目前在 Windows 10 x64 驗證了 Notepad++ 的標準文件清單與尋找按鈕，以及 7-Zip 的標準檔案清單。Windows 11 框架效果有待實機驗證。WindowBlinds 的 `.wba`／`.uis` 匯入尚未實作。[Notepad++ 外掛文件](https://npp-user-manual.org/docs/plugins/)
 
+## 工作列 Dock 模式
+
+1. 在「工作列」勾選「啟用 Dock 模式」。Dock 會在主螢幕底部保留空間，最大化視窗會避開該區域。手動移到該區域的視窗可蓋過 Dock，方便點擊。其他程式進入全螢幕時，Dock 會隱藏。
+2. 用「釘選執行檔…」加入常用程式。Dock 會將同一應用程式的視窗合成一個圖示，圖示下方的亮點代表程式開著。點擊可啟動、切換或最小化視窗，按右鍵可挑選個別視窗。項目超出寬度時可用左右箭頭或滾輪瀏覽。
+3. 可以另行勾選「自動隱藏 Windows 工作列」。將游標移到工作列所在的螢幕邊緣即可叫回原生工作列。自動隱藏是 Windows 系統設定，關閉 Dock 後仍會生效，可在同一頁取消勾選。
+
+WinBind 關閉時會移除 Dock。模式及釘選順序儲存在 `%LOCALAPPDATA%\WinBind\dock.json`，下次開啟 WinBind 時會套用。
+
 ## 驗證
 
 ```powershell

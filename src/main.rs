@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod dock;
 mod studio;
 mod theme;
 mod window_skin;

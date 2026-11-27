@@ -103,7 +103,7 @@ pub fn personalization() -> Result<()> {
     open_in_shell(std::ffi::OsStr::new("ms-settings:themes"))
 }
 
-pub(super) fn open_in_shell(target: &std::ffi::OsStr) -> Result<()> {
+pub(crate) fn open_in_shell(target: &std::ffi::OsStr) -> Result<()> {
     let com = unsafe {
         CoInitializeEx(
             ptr::null_mut(),
@@ -131,10 +131,9 @@ pub(super) fn open_in_shell(target: &std::ffi::OsStr) -> Result<()> {
         unsafe { CoUninitialize() };
     }
     if result <= 32 {
-        return Err(io::Error::other(format!(
-            "Windows 無法開啟主題或設定（ShellExecute {result}）"
-        ))
-        .into());
+        return Err(
+            io::Error::other(format!("Windows 無法開啟指定項目（ShellExecute {result}）")).into(),
+        );
     }
     Ok(())
 }

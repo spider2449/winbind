@@ -340,7 +340,7 @@ unsafe extern "system" fn collect_window(window: HWND, state: LPARAM) -> i32 {
     1
 }
 
-fn executable_path(pid: u32, buffer: &mut Vec<u16>) -> Option<PathBuf> {
+pub(crate) fn executable_path(pid: u32, buffer: &mut Vec<u16>) -> Option<PathBuf> {
     let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
     if process.is_null() {
         return None;

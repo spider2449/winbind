@@ -2,6 +2,7 @@ mod applications;
 mod editor;
 mod preview;
 mod style;
+mod taskbar;
 
 use std::{fs, thread};
 
@@ -18,12 +19,14 @@ use style::{
     BACKGROUND, BRAND, CONTROL, ERROR, HIGHLIGHT, LINE, MUTED, SELECTED, TEXT, bevel, card,
     configure, panel, window_title,
 };
+use taskbar::TaskbarStudio;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
     Desktop,
     ThemeEditor,
     Applications,
+    Taskbar,
 }
 
 pub struct Studio {
@@ -38,6 +41,7 @@ pub struct Studio {
     apply_job: Option<thread::JoinHandle<theme::Result<()>>>,
     status: Option<(String, bool)>,
     app_studio: AppStudio,
+    taskbar_studio: TaskbarStudio,
     page: Page,
 }
 
@@ -66,6 +70,7 @@ impl Studio {
             apply_job: None,
             status: None,
             app_studio: AppStudio::new(ctx),
+            taskbar_studio: TaskbarStudio::new(ctx),
             page: Page::Desktop,
         };
         if let Err(error) = studio.refresh_custom_themes() {
@@ -133,6 +138,7 @@ impl Studio {
                     ui.selectable_value(&mut self.page, Page::Desktop, "桌面外觀");
                     ui.selectable_value(&mut self.page, Page::ThemeEditor, "主題編輯器");
                     ui.selectable_value(&mut self.page, Page::Applications, "應用程式換膚");
+                    ui.selectable_value(&mut self.page, Page::Taskbar, "工作列");
                     if previous_page != self.page {
                         self.app_studio.set_visible(self.page == Page::Applications);
                     }
@@ -365,7 +371,7 @@ impl eframe::App for Studio {
             .show(ctx, |ui| {
                 self.header(ui, enabled);
                 ui.add_space(8.0);
-                if self.page != Page::Applications
+                if matches!(self.page, Page::Desktop | Page::ThemeEditor)
                     && let Some((status, error)) = &self.status
                 {
                     card()
@@ -393,6 +399,7 @@ impl eframe::App for Studio {
                             self.preview_and_controls(ui, enabled);
                         }
                         Page::Applications => self.app_studio.show(ui),
+                        Page::Taskbar => self.taskbar_studio.show(ui),
                     });
             });
         self.confirm_unsaved_changes(ctx);

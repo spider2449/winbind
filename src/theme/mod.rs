@@ -10,6 +10,7 @@ pub use custom::{
     save_custom,
 };
 pub use wallpaper::{CustomWallpaper, Wallpaper, WallpaperMode, artwork};
+pub(crate) use windows::open_in_shell;
 pub use windows::{apply, open_theme, personalization};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
