@@ -2,6 +2,7 @@
 
 mod app_studio;
 mod app_windows;
+mod caption_skin;
 mod list_skin;
 mod studio;
 mod theme;
@@ -13,6 +14,7 @@ fn main() -> eframe::Result {
         "WinBind",
         eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
+                .with_decorations(false)
                 .with_inner_size([1100.0, 760.0])
                 .with_min_inner_size([790.0, 630.0]),
             ..Default::default()

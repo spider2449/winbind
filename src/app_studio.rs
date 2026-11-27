@@ -2,15 +2,15 @@ use std::{
     path::Path,
     sync::{Arc, Mutex, mpsc},
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-use eframe::egui::{Color32, ComboBox, Context, RichText, Ui};
+use eframe::egui::{ComboBox, Context, RichText, Ui};
 use winbind_skin::app_rules::{AppRules, Rule, Scope, Skin};
 
 use crate::{
     app_windows::{AppWindows, WindowInfo},
-    studio::card,
+    studio::{ERROR, panel},
 };
 
 pub struct AppStudio {
@@ -46,34 +46,44 @@ impl AppStudio {
     }
 
     pub fn show(&mut self, ui: &mut Ui) {
-        ui.heading("應用程式換膚");
-        ui.add_space(10.0);
-        if let Some(error) = &self.error {
-            ui.colored_label(Color32::LIGHT_RED, error);
-        }
-        let Some(mut draft) = self.rules.clone() else {
-            if ui.button("重新載入規則").clicked() {
-                self.load();
-            }
-            return;
-        };
         let mut changed = false;
         let mut add = None;
-        let mut remove = None;
-        ui.horizontal(|ui| {
-            changed |= ui.checkbox(&mut draft.enabled, "啟用換膚").changed();
-            if ui.button("選擇執行檔…").clicked() {
-                add = rfd::FileDialog::new()
-                    .add_filter("應用程式", &["exe"])
-                    .pick_file();
+        let mut draft = self.rules.clone();
+        panel(ui, "應用程式換膚", |ui| {
+            if let Some(error) = &self.error {
+                ui.colored_label(ERROR, error);
+            }
+            if let Some(draft) = &mut draft {
+                ui.horizontal_wrapped(|ui| {
+                    changed |= ui.checkbox(&mut draft.enabled, "啟用換膚").changed();
+                    changed |= ui
+                        .add_enabled_ui(draft.enabled, |ui| {
+                            ui.checkbox(&mut draft.retro_captions, "全域白金外觀")
+                                .on_hover_text("套用白金風格的外框、標題列按鈕及相容控制項。")
+                                .changed()
+                        })
+                        .inner;
+                    if ui.button("選擇執行檔…").clicked() {
+                        add = rfd::FileDialog::new()
+                            .add_filter("應用程式", &["exe"])
+                            .pick_file();
+                    }
+                });
+            } else if ui.button("重新載入規則").clicked() {
+                self.load();
             }
         });
+        let Some(mut draft) = draft else {
+            return;
+        };
+        let mut remove = None;
         ui.add_space(12.0);
         if !draft.rules.is_empty() {
-            card().show(ui, |ui| {
-                ui.heading("換膚規則");
+            panel(ui, "換膚規則", |ui| {
                 for (index, rule) in draft.rules.iter_mut().enumerate() {
-                    ui.separator();
+                    if index > 0 {
+                        ui.separator();
+                    }
                     ui.push_id(index, |ui| {
                         changed |= rule_editor(ui, rule);
                         if ui.button("移除規則").clicked() {
@@ -84,14 +94,15 @@ impl AppStudio {
             });
             ui.add_space(12.0);
         }
-        card().show(ui, |ui| {
-            ui.heading("開啟中的視窗");
+        panel(ui, "開啟中的視窗", |ui| {
             let windows = self.monitor.windows.lock().unwrap();
             if windows.is_empty() {
                 ui.label("尚未找到可列出的視窗。");
             }
-            for window in windows.iter() {
-                ui.separator();
+            for (index, window) in windows.iter().enumerate() {
+                if index > 0 {
+                    ui.separator();
+                }
                 ui.label(RichText::new(&window.title).strong())
                     .on_hover_text(window.executable.display().to_string());
                 ui.horizontal_wrapped(|ui| {
@@ -151,12 +162,24 @@ impl Monitor {
         let snapshot = windows.clone();
         let thread = thread::spawn(move || {
             let mut runtime = AppWindows::default();
-            let mut rules = AppRules::default();
+            let mut rules = None::<AppRules>;
             let mut visible = false;
+            let mut next_scan = Instant::now();
             loop {
-                let active =
-                    rules.enabled && rules.rules.iter().any(|rule| rule.scope != Scope::Excluded);
-                let request = if active || visible || runtime.has_pending_lists() {
+                let retro = rules
+                    .as_ref()
+                    .is_some_and(|rules| rules.enabled && rules.retro_captions);
+                let active = rules.as_ref().is_some_and(|rules| {
+                    rules.enabled && rules.rules.iter().any(|rule| rule.scope != Scope::Excluded)
+                });
+                let request = if retro {
+                    let interval = if runtime.has_visible_captions() {
+                        16
+                    } else {
+                        100
+                    };
+                    incoming.recv_timeout(Duration::from_millis(interval))
+                } else if active || visible || runtime.has_pending_lists() {
                     incoming.recv_timeout(Duration::from_secs(1))
                 } else {
                     incoming
@@ -164,12 +187,24 @@ impl Monitor {
                         .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
                 };
                 match request {
-                    Ok(Request::Rules(updated)) => rules = updated,
-                    Ok(Request::Visible(updated)) => visible = updated,
+                    Ok(Request::Rules(updated)) => {
+                        rules = Some(updated);
+                        next_scan = Instant::now();
+                    }
+                    Ok(Request::Visible(updated)) => {
+                        visible = updated;
+                        next_scan = Instant::now();
+                    }
                     Ok(Request::Shutdown) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
                 }
-                let windows = runtime.refresh(&rules);
+                runtime.update_captions();
+                let Some(rules) = &rules else { continue };
+                if Instant::now() < next_scan {
+                    continue;
+                }
+                next_scan = Instant::now() + Duration::from_secs(1);
+                let windows = runtime.refresh(rules);
                 if visible {
                     let mut shown = snapshot.lock().unwrap();
                     if *shown != windows {

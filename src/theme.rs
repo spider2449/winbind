@@ -7,6 +7,7 @@ use std::{
 };
 
 use image::{Rgb, RgbImage};
+use winbind_skin::platinum;
 use windows_sys::Win32::{
     Foundation::RPC_E_CHANGED_MODE,
     System::Com::{
@@ -77,9 +78,24 @@ pub struct Preset {
     pub apps: Mode,
     pub system: Mode,
     pub phase: f32,
+    pub platinum: bool,
 }
 
-pub const PRESETS: [Preset; 4] = [
+pub const PRESETS: [Preset; 5] = [
+    Preset {
+        name: "白金",
+        accent: platinum::ACCENT,
+        colors: [
+            platinum::DESKTOP,
+            [114, 115, 170],
+            [83, 85, 139],
+            [103, 104, 159],
+        ],
+        apps: Mode::Light,
+        system: Mode::Light,
+        phase: 0.0,
+        platinum: true,
+    },
     Preset {
         name: "極夜",
         accent: [126, 132, 255],
@@ -87,6 +103,7 @@ pub const PRESETS: [Preset; 4] = [
         apps: Mode::Dark,
         system: Mode::Dark,
         phase: 0.1,
+        platinum: false,
     },
     Preset {
         name: "潮汐",
@@ -95,6 +112,7 @@ pub const PRESETS: [Preset; 4] = [
         apps: Mode::Dark,
         system: Mode::Dark,
         phase: 0.9,
+        platinum: false,
     },
     Preset {
         name: "珊瑚",
@@ -108,6 +126,7 @@ pub const PRESETS: [Preset; 4] = [
         apps: Mode::Light,
         system: Mode::Dark,
         phase: 1.7,
+        platinum: false,
     },
     Preset {
         name: "晨霧",
@@ -121,6 +140,7 @@ pub const PRESETS: [Preset; 4] = [
         apps: Mode::Light,
         system: Mode::Light,
         phase: 2.5,
+        platinum: false,
     },
 ];
 
@@ -172,6 +192,22 @@ impl CustomWallpaper {
 
 pub fn artwork(preset: Preset, width: u32, height: u32) -> RgbImage {
     let [base, mid, bright, pale] = preset.colors;
+    if preset.platinum {
+        // Render the same small embossed diamond repeat in the preview and the saved wallpaper.
+        let tile = (width / 12).max(12);
+        return RgbImage::from_fn(width, height, |x, y| {
+            let offset = (y / tile % 2) * (tile / 2);
+            let dx = ((x + offset) % tile).abs_diff(tile / 2);
+            let dy = (y % tile).abs_diff(tile / 2);
+            let radius = tile / 5;
+            Rgb(match (dx + dy, y % tile < tile / 2) {
+                (distance, true) if distance == radius => mid,
+                (distance, false) if distance == radius => bright,
+                (distance, _) if distance < radius => pale,
+                _ => base,
+            })
+        });
+    }
     let mut img = RgbImage::new(width, height);
     for x in 0..width {
         let u = x as f32 / width as f32;
@@ -363,8 +399,8 @@ mod tests {
             image::open(read_value("Control Panel\\Desktop", "Wallpaper")?)?.into_rgb8(),
             draft.wallpaper.unwrap().pixels
         );
-        assert_eq!(read_value("Theme", "DisplayName")?, "WinBind · 極夜");
-        assert_eq!(read_value("VisualStyles", "SystemMode")?, "Dark");
+        assert_eq!(read_value("Theme", "DisplayName")?, "WinBind · 白金");
+        assert_eq!(read_value("VisualStyles", "SystemMode")?, "Light");
         assert_eq!(read_value("VisualStyles", "AppMode")?, "Light");
         assert_eq!(
             read_value("VisualStyles", "ColorizationColor")?,

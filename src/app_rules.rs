@@ -31,15 +31,23 @@ impl Scope {
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Skin {
-    #[default]
     Midnight,
     Tide,
     Coral,
     Mist,
+    #[default]
+    Platinum,
 }
 
 impl Skin {
-    pub const ALL: [Self; 4] = [Self::Midnight, Self::Tide, Self::Coral, Self::Mist];
+    // This order also maps the enum discriminants passed to the Win32 subclass.
+    pub const ALL: [Self; 5] = [
+        Self::Midnight,
+        Self::Tide,
+        Self::Coral,
+        Self::Mist,
+        Self::Platinum,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -47,6 +55,7 @@ impl Skin {
             Self::Tide => "潮汐",
             Self::Coral => "珊瑚",
             Self::Mist => "晨霧",
+            Self::Platinum => "白金",
         }
     }
 
@@ -56,6 +65,10 @@ impl Skin {
             Self::Tide => [0x4b3424, 0xcec369, 0xffffff],
             Self::Coral => [0x3c244e, 0x9387f7, 0xfff5ff],
             Self::Mist => [0xf9ebda, 0x94654b, 0x352718],
+            Self::Platinum => {
+                use crate::platinum::{FACE, INK, SHADOW, colorref};
+                [colorref(FACE), colorref(SHADOW), colorref(INK)]
+            }
         }
     }
 }
@@ -70,13 +83,20 @@ pub struct Rule {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct AppRules {
     pub enabled: bool,
+    #[serde(default = "default_retro_captions")]
+    pub retro_captions: bool,
     pub rules: Vec<Rule>,
+}
+
+fn default_retro_captions() -> bool {
+    true
 }
 
 impl Default for AppRules {
     fn default() -> Self {
         Self {
             enabled: true,
+            retro_captions: default_retro_captions(),
             rules: Vec::new(),
         }
     }
@@ -107,6 +127,14 @@ impl AppRules {
         self.rules
             .iter()
             .find(|rule| same_executable(&rule.executable, executable))
+    }
+
+    pub fn control_skin(&self, rule: Option<&Rule>) -> Option<Skin> {
+        match rule {
+            Some(rule) if self.enabled && rule.scope == Scope::Controls => Some(rule.skin),
+            None if self.enabled && self.retro_captions => Some(Skin::Platinum),
+            _ => None,
+        }
     }
 }
 

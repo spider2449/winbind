@@ -2,17 +2,25 @@ use std::{path::PathBuf, sync::Arc, thread};
 
 use eframe::egui::{self, *};
 use image::RgbImage;
+use winbind_skin::platinum;
 
 use crate::app_studio::AppStudio;
 use crate::theme::{self, CustomWallpaper, Draft, Mode, PRESETS, WallpaperPosition};
 
-const BACKGROUND: Color32 = Color32::from_rgb(14, 17, 26);
-const SURFACE: Color32 = Color32::from_rgb(23, 28, 41);
-const CONTROL: Color32 = Color32::from_rgb(31, 38, 55);
-const LINE: Color32 = Color32::from_rgb(49, 60, 82);
-const TEXT: Color32 = Color32::from_rgb(240, 243, 251);
-const MUTED: Color32 = Color32::from_rgb(165, 176, 201);
-const BRAND: Color32 = Color32::from_rgb(166, 182, 255);
+const BACKGROUND: Color32 = swatch(platinum::DESKTOP);
+const SURFACE: Color32 = swatch(platinum::FACE);
+const CONTROL: Color32 = swatch(platinum::CONTROL);
+const LINE: Color32 = swatch(platinum::SHADOW);
+const TEXT: Color32 = swatch(platinum::INK);
+const MUTED: Color32 = swatch(platinum::MUTED);
+const BRAND: Color32 = swatch(platinum::ACCENT);
+const SELECTED: Color32 = swatch(platinum::SELECTION);
+const HIGHLIGHT: Color32 = swatch(platinum::HIGHLIGHT);
+pub(crate) const ERROR: Color32 = Color32::from_rgb(139, 31, 51);
+
+const fn swatch([r, g, b]: [u8; 3]) -> Color32 {
+    Color32::from_rgb(r, g, b)
+}
 
 pub struct Studio {
     selected: usize,
@@ -115,48 +123,43 @@ impl Studio {
     }
 
     fn header(&mut self, ui: &mut Ui, enabled: bool) {
-        ui.horizontal(|ui| {
-            let (rect, _) = ui.allocate_exact_size(vec2(43.0, 43.0), Sense::hover());
-            ui.painter()
-                .rect_filled(rect, 12, Color32::from_rgb(47, 55, 94));
-            draw_windows(ui.painter(), rect.center(), 9.0, BRAND);
-            ui.vertical(|ui| {
-                ui.heading(RichText::new("WinBind").size(25.0).strong());
-                ui.label(RichText::new("Windows 外觀工作室").color(MUTED));
-            });
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if self.applications_page {
-                    if ui.button("桌面外觀").clicked() {
-                        self.applications_page = false;
-                        self.app_studio.set_visible(false);
+        card()
+            .inner_margin(Margin::symmetric(12, 7))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    let (rect, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
+                    bevel(ui.painter(), rect, BRAND);
+                    draw_windows(ui.painter(), rect.center(), 6.0, HIGHLIGHT);
+                    ui.separator();
+                    let previous_page = self.applications_page;
+                    ui.selectable_value(&mut self.applications_page, false, "桌面外觀");
+                    ui.selectable_value(&mut self.applications_page, true, "應用程式換膚");
+                    if previous_page != self.applications_page {
+                        self.app_studio.set_visible(self.applications_page);
                     }
-                    return;
-                }
-                if ui.button("應用程式換膚").clicked() {
-                    self.applications_page = true;
-                    self.app_studio.set_visible(true);
-                }
-                ui.add_enabled_ui(enabled, |ui| {
-                    if ui.button("開啟 Windows 主題…").clicked() {
-                        self.import();
-                    }
-                    if ui.button("個人化設定").clicked() {
-                        self.report(theme::personalization(), "已開啟 Windows 個人化設定。");
+                    if !self.applications_page {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.add_enabled_ui(enabled, |ui| {
+                                if ui.button("開啟 Windows 主題…").clicked() {
+                                    self.import();
+                                }
+                                if ui.button("個人化設定").clicked() {
+                                    self.report(
+                                        theme::personalization(),
+                                        "已開啟 Windows 個人化設定。",
+                                    );
+                                }
+                            });
+                        });
                     }
                 });
             });
-        });
     }
 
     fn desktop(&self, ui: &mut Ui) {
-        card().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.heading("桌面預覽");
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(RichText::new(PRESETS[self.selected].name).color(BRAND));
-                });
-            });
-            ui.add_space(10.0);
+        let title = format!("Windows 桌面預覽 · {}", PRESETS[self.selected].name);
+        panel(ui, &title, |ui| {
             let width = ui.available_width();
             let height = (width * 0.59).clamp(235.0, 315.0);
             let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
@@ -165,14 +168,14 @@ impl Studio {
                 .as_ref()
                 .unwrap_or(&self.textures[self.selected]);
             paint_desktop(ui.painter(), rect, wallpaper, &self.draft);
+            ui.painter()
+                .rect_stroke(rect, 0, Stroke::new(1.0_f32, LINE), StrokeKind::Inside);
         });
     }
 
     fn customize(&mut self, ui: &mut Ui, enabled: bool) {
-        card().show(ui, |ui| {
+        panel(ui, "調整外觀", |ui| {
             ui.spacing_mut().item_spacing.y = 12.0;
-            ui.heading("調整外觀");
-            ui.add_space(6.0);
             let mut choose = false;
             let mut reset = false;
             ui.add_enabled_ui(enabled, |ui| {
@@ -235,8 +238,9 @@ impl Studio {
             }
             ui.add_space(12.0);
             ui.vertical_centered(|ui| {
-                let apply = Button::new(RichText::new("套用至 Windows").strong().color(BACKGROUND))
-                    .fill(BRAND)
+                let apply = Button::new(RichText::new("套用至 Windows").strong())
+                    .fill(SELECTED)
+                    .stroke(Stroke::new(2.0_f32, BRAND))
                     .min_size(vec2(ui.available_width(), 40.0));
                 if ui.add_enabled(enabled, apply).clicked() {
                     self.start_apply(ui.ctx());
@@ -246,61 +250,71 @@ impl Studio {
     }
 
     fn gallery(&mut self, ui: &mut Ui, enabled: bool) {
-        ui.heading("內建主題");
-        ui.add_space(8.0);
-        ui.add_enabled_ui(enabled, |ui| {
-            ui.columns(PRESETS.len(), |columns| {
-                for (index, (ui, preset)) in columns.iter_mut().zip(PRESETS).enumerate() {
-                    let selected = self.selected == index;
-                    let border = if selected { BRAND } else { LINE };
-                    let width = ui.available_width();
-                    let (rect, response) =
-                        ui.allocate_exact_size(vec2(width, 105.0), Sense::click());
-                    let response = response.on_hover_cursor(CursorIcon::PointingHand);
-                    let fill = if response.hovered() { CONTROL } else { SURFACE };
-                    ui.painter().rect(
-                        rect,
-                        9,
-                        fill,
-                        Stroke::new(if selected { 2.0_f32 } else { 1.0_f32 }, border),
-                        StrokeKind::Inside,
-                    );
-                    let image_rect = Rect::from_min_max(
-                        rect.min + vec2(6.0, 6.0),
-                        pos2(rect.right() - 6.0, rect.bottom() - 34.0),
-                    );
-                    paint_wallpaper(
-                        ui.painter(),
-                        image_rect,
-                        &self.textures[index],
-                        WallpaperPosition::Fill,
-                        Vec2::ZERO,
-                    );
-                    ui.painter().text(
-                        pos2(rect.left() + 12.0, rect.bottom() - 17.0),
-                        Align2::LEFT_CENTER,
-                        preset.name,
-                        FontId::proportional(15.0),
-                        TEXT,
-                    );
-                    ui.painter().circle_filled(
-                        pos2(rect.right() - 16.0, rect.bottom() - 17.0),
-                        5.0,
-                        Color32::from_rgb(preset.accent[0], preset.accent[1], preset.accent[2]),
-                    );
-                    response.widget_info(|| {
-                        WidgetInfo::selected(
-                            WidgetType::SelectableLabel,
-                            enabled,
-                            selected,
+        panel(ui, "內建主題", |ui| {
+            ui.add_enabled_ui(enabled, |ui| {
+                ui.columns(PRESETS.len(), |columns| {
+                    for (index, (ui, preset)) in columns.iter_mut().zip(PRESETS).enumerate() {
+                        let selected = self.selected == index;
+                        let width = ui.available_width();
+                        let (rect, response) =
+                            ui.allocate_exact_size(vec2(width, 105.0), Sense::click());
+                        let response = response.on_hover_cursor(CursorIcon::PointingHand);
+                        let fill = if selected {
+                            SELECTED
+                        } else if response.hovered() {
+                            HIGHLIGHT
+                        } else {
+                            CONTROL
+                        };
+                        bevel(ui.painter(), rect, fill);
+                        if selected || response.has_focus() {
+                            ui.painter().rect_stroke(
+                                rect,
+                                0,
+                                Stroke::new(2.0_f32, BRAND),
+                                StrokeKind::Inside,
+                            );
+                        }
+                        let image_rect = Rect::from_min_max(
+                            rect.min + vec2(6.0, 6.0),
+                            pos2(rect.right() - 6.0, rect.bottom() - 34.0),
+                        );
+                        paint_wallpaper(
+                            ui.painter(),
+                            image_rect,
+                            &self.textures[index],
+                            WallpaperPosition::Fill,
+                            Vec2::ZERO,
+                        );
+                        ui.painter().text(
+                            pos2(rect.left() + 12.0, rect.bottom() - 17.0),
+                            Align2::LEFT_CENTER,
                             preset.name,
-                        )
-                    });
-                    if response.clicked() && !selected {
-                        self.select(index);
+                            FontId::proportional(15.0),
+                            TEXT,
+                        );
+                        bevel(
+                            ui.painter(),
+                            Rect::from_center_size(
+                                pos2(rect.right() - 16.0, rect.bottom() - 17.0),
+                                vec2(11.0, 11.0),
+                            ),
+                            Color32::from_rgb(preset.accent[0], preset.accent[1], preset.accent[2]),
+                        );
+                        response.widget_info(|| {
+                            WidgetInfo::selected(
+                                WidgetType::SelectableLabel,
+                                enabled,
+                                selected,
+                                preset.name,
+                            )
+                        });
+                        if response.clicked() && !selected {
+                            self.select(index);
+                        }
                     }
-                }
-            });
+                });
+            })
         });
     }
 }
@@ -312,12 +326,20 @@ impl eframe::App for Studio {
         if !enabled {
             ctx.request_repaint_after(std::time::Duration::from_millis(80));
         }
+        TopBottomPanel::top("window_title")
+            .frame(Frame::new())
+            .show(ctx, window_title);
         CentralPanel::default()
-            .frame(Frame::new().fill(BACKGROUND).inner_margin(24))
+            .frame(
+                Frame::new()
+                    .fill(BACKGROUND)
+                    .inner_margin(Margin::symmetric(18, 11)),
+            )
             .show(ctx, |ui| {
                 self.header(ui, enabled);
-                ui.add_space(18.0);
+                ui.add_space(8.0);
                 ScrollArea::vertical()
+                    .id_salt(self.applications_page)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         if self.applications_page {
@@ -325,7 +347,7 @@ impl eframe::App for Studio {
                             return;
                         }
                         ui.horizontal_top(|ui| {
-                            let gap = 14.0;
+                            let gap = ui.spacing().item_spacing.x;
                             let editor_width = (ui.available_width() * 0.32).max(257.0);
                             let preview_width = ui.available_width() - editor_width - gap;
                             ui.allocate_ui_with_layout(
@@ -336,7 +358,6 @@ impl eframe::App for Studio {
                                     self.desktop(ui);
                                 },
                             );
-                            ui.add_space((gap - ui.spacing().item_spacing.x * 2.0).max(0.0));
                             ui.allocate_ui_with_layout(
                                 vec2(editor_width, 0.0),
                                 Layout::top_down(Align::Min),
@@ -346,12 +367,16 @@ impl eframe::App for Studio {
                                 },
                             );
                         });
-                        ui.add_space(17.0);
+                        ui.add_space(7.0);
                         self.gallery(ui, enabled);
                         ui.add_space(10.0);
                         if let Some((status, error)) = &self.status {
-                            let color = if *error { Color32::LIGHT_RED } else { MUTED };
-                            ui.label(RichText::new(status).color(color));
+                            card()
+                                .inner_margin(Margin::symmetric(11, 6))
+                                .show(ui, |ui| {
+                                    let color = if *error { ERROR } else { MUTED };
+                                    ui.label(RichText::new(status).color(color));
+                                });
                         }
                     });
             });
@@ -359,8 +384,8 @@ impl eframe::App for Studio {
 }
 
 fn configure(ctx: &Context) {
-    ctx.set_theme(Theme::Dark);
-    ctx.send_viewport_cmd(ViewportCommand::SetTheme(SystemTheme::Dark));
+    ctx.set_theme(Theme::Light);
+    ctx.send_viewport_cmd(ViewportCommand::SetTheme(SystemTheme::Light));
     let mut fonts = FontDefinitions::default();
     if let Some(path) = std::env::var_os("WINDIR")
         .map(PathBuf::from)
@@ -382,16 +407,33 @@ fn configure(ctx: &Context) {
     }
     ctx.set_fonts(fonts);
     let mut style = (*ctx.style()).clone();
-    style.visuals = Visuals::dark();
-    style.visuals.override_text_color = Some(TEXT);
-    style.visuals.panel_fill = BACKGROUND;
+    style.visuals = Visuals::light();
+    style.visuals.weak_text_color = Some(MUTED);
+    style.visuals.panel_fill = SURFACE;
     style.visuals.window_fill = SURFACE;
-    style.visuals.extreme_bg_color = BACKGROUND;
-    style.visuals.widgets.inactive.bg_fill = CONTROL;
-    style.visuals.widgets.inactive.weak_bg_fill = CONTROL;
-    style.visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(47, 57, 79);
-    style.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, LINE);
-    style.visuals.selection.bg_fill = Color32::from_rgb(62, 77, 136);
+    style.visuals.extreme_bg_color = HIGHLIGHT;
+    style.visuals.faint_bg_color = CONTROL;
+    style.visuals.window_corner_radius = 0.into();
+    style.visuals.menu_corner_radius = 0.into();
+    style.visuals.window_stroke = Stroke::new(1.0_f32, LINE);
+    style.visuals.error_fg_color = ERROR;
+    style.visuals.selection.bg_fill = SELECTED;
+    style.visuals.selection.stroke = Stroke::new(1.0_f32, BRAND);
+    let widgets = &mut style.visuals.widgets;
+    for (visuals, fill, edge) in [
+        (&mut widgets.noninteractive, SURFACE, LINE),
+        (&mut widgets.inactive, CONTROL, LINE),
+        (&mut widgets.hovered, HIGHLIGHT, BRAND),
+        (&mut widgets.active, SELECTED, BRAND),
+        (&mut widgets.open, SELECTED, BRAND),
+    ] {
+        visuals.bg_fill = fill;
+        visuals.weak_bg_fill = fill;
+        visuals.bg_stroke = Stroke::new(1.0_f32, edge);
+        visuals.fg_stroke.color = TEXT;
+        visuals.corner_radius = 2.into();
+        visuals.expansion = 0.0;
+    }
     style.spacing.item_spacing = vec2(8.0, 9.0);
     style.spacing.button_padding = vec2(9.0, 5.0);
     style.spacing.interact_size.y = 27.0;
@@ -404,15 +446,176 @@ fn configure(ctx: &Context) {
     style
         .text_styles
         .insert(TextStyle::Heading, FontId::proportional(19.0));
-    ctx.set_style_of(Theme::Dark, style);
+    ctx.set_style_of(Theme::Light, style);
 }
 
-pub(crate) fn card() -> Frame {
+fn window_title(ui: &mut Ui) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
+    let (focused, maximized) = ui.input(|input| {
+        let viewport = input.viewport();
+        (
+            viewport.focused.unwrap_or(true),
+            viewport.maximized.unwrap_or(false),
+        )
+    });
+    let controls = 72.0;
+    let caption = Rect::from_min_max(
+        rect.min + vec2(controls, 1.0),
+        rect.max - vec2(controls, 1.0),
+    );
+    let drag = ui.interact(
+        caption,
+        ui.id().with("drag_window"),
+        Sense::click_and_drag(),
+    );
+    if drag.double_clicked() {
+        ui.ctx()
+            .send_viewport_cmd(ViewportCommand::Maximized(!maximized));
+    } else if drag.drag_started() {
+        ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+    }
+    paint_title_band(ui.painter(), rect, caption, "WinBind", focused);
+    for (x, glyph, description, command) in [
+        (rect.left() + 17.0, "×", "關閉", ViewportCommand::Close),
+        (
+            rect.right() - 41.0,
+            "−",
+            "最小化",
+            ViewportCommand::Minimized(true),
+        ),
+        (
+            rect.right() - 17.0,
+            if maximized { "❐" } else { "□" },
+            if maximized { "還原" } else { "最大化" },
+            ViewportCommand::Maximized(!maximized),
+        ),
+    ] {
+        let button = Rect::from_center_size(pos2(x, rect.center().y), Vec2::splat(18.0));
+        let response = ui.interact(button, ui.id().with(description), Sense::click());
+        response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, description));
+        let fill = if response.is_pointer_button_down_on() {
+            SELECTED
+        } else if response.hovered() {
+            HIGHLIGHT
+        } else {
+            CONTROL
+        };
+        title_button(ui.painter(), button, glyph, fill);
+        if response.has_focus() {
+            ui.painter().rect_stroke(
+                button.expand(1.0),
+                0,
+                Stroke::new(1.0_f32, BRAND),
+                StrokeKind::Inside,
+            );
+        }
+        if response.on_hover_text(description).clicked() {
+            ui.ctx().send_viewport_cmd(command);
+        }
+    }
+}
+
+fn paint_title_band(painter: &Painter, rect: Rect, lane: Rect, title: &str, active: bool) {
+    bevel(painter, rect, if active { SURFACE } else { CONTROL });
+    let label = painter.layout_no_wrap(
+        title.into(),
+        FontId::proportional(14.0),
+        if active { TEXT } else { MUTED },
+    );
+    let position = rect.center() - label.size() / 2.0;
+    if active {
+        for y in [-6.0, -2.0, 2.0, 6.0] {
+            let start = lane.left() + 2.0;
+            let end = lane.right() - 2.0;
+            for (left, right) in [
+                (start, position.x - 9.0),
+                (position.x + label.size().x + 9.0, end),
+            ] {
+                if left < right {
+                    painter.hline(
+                        left..=right,
+                        rect.center().y + y,
+                        Stroke::new(1.0_f32, LINE),
+                    );
+                    painter.hline(
+                        left..=right,
+                        rect.center().y + y + 1.0,
+                        Stroke::new(1.0_f32, HIGHLIGHT),
+                    );
+                }
+            }
+        }
+    }
+    painter.galley(position, label, TEXT);
+}
+
+fn title_button(painter: &Painter, rect: Rect, glyph: &str, fill: Color32) {
+    bevel(painter, rect, fill);
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        glyph,
+        FontId::proportional(13.0),
+        TEXT,
+    );
+}
+
+fn card() -> Frame {
     Frame::new()
         .fill(SURFACE)
         .stroke(Stroke::new(1.0_f32, LINE))
-        .corner_radius(12)
-        .inner_margin(15)
+        .shadow(Shadow {
+            offset: [2, 2],
+            color: Color32::from_black_alpha(75),
+            ..Default::default()
+        })
+        .inner_margin(5)
+}
+
+pub(crate) fn panel<R>(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui) -> R) -> R {
+    card()
+        .show(ui, |ui| {
+            let (rect, response) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
+            response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, ui.is_enabled(), title));
+            let painter = ui.painter();
+            bevel(painter, rect, SELECTED);
+            let label = painter.layout_no_wrap(title.into(), FontId::proportional(15.0), TEXT);
+            let position = rect.center() - label.size() / 2.0;
+            for y in [-6.0, -3.0, 0.0, 3.0, 6.0] {
+                let y = rect.center().y + y;
+                painter.hline(
+                    rect.left() + 8.0..=position.x - 12.0,
+                    y,
+                    Stroke::new(1.0_f32, LINE),
+                );
+                painter.hline(
+                    position.x + label.size().x + 12.0..=rect.right() - 8.0,
+                    y,
+                    Stroke::new(1.0_f32, LINE),
+                );
+            }
+            painter.galley(position, label, TEXT);
+            Frame::new()
+                .inner_margin(Margin::symmetric(8, 5))
+                .show(ui, body)
+                .inner
+        })
+        .inner
+}
+
+fn bevel(painter: &Painter, rect: Rect, fill: Color32) {
+    painter.rect(
+        rect,
+        0,
+        fill,
+        Stroke::new(1.0_f32, LINE),
+        StrokeKind::Inside,
+    );
+    let inner = rect.shrink(1.5);
+    let light = Stroke::new(1.0_f32, HIGHLIGHT);
+    painter.hline(inner.x_range(), inner.top(), light);
+    painter.vline(inner.left(), inner.y_range(), light);
 }
 
 fn mode_selector(ui: &mut Ui, label: &str, current: &mut Mode) {
@@ -472,18 +675,26 @@ fn paint_desktop(painter: &Painter, rect: Rect, texture: &TextureHandle, draft: 
     paint_wallpaper(painter, rect, texture, draft.fit, original_size);
     let [r, g, b] = draft.accent;
     let accent = Color32::from_rgb(r, g, b);
+    let platinum = draft.preset.platinum;
+    let rounding = if platinum { 0 } else { 8 };
     let is_dark = draft.apps == Mode::Dark;
     let window_fill = if is_dark {
         Color32::from_rgb(29, 35, 49)
+    } else if platinum {
+        swatch(platinum::PAPER)
     } else {
         Color32::from_rgb(250, 251, 254)
     };
     let nav_fill = if is_dark {
         Color32::from_rgb(38, 45, 63)
+    } else if platinum {
+        CONTROL
     } else {
         Color32::from_rgb(230, 234, 245)
     };
     let ink = if is_dark {
+        Color32::from_rgb(240, 243, 251)
+    } else if platinum {
         TEXT
     } else {
         Color32::from_rgb(32, 43, 62)
@@ -494,36 +705,46 @@ fn paint_desktop(painter: &Painter, rect: Rect, texture: &TextureHandle, draft: 
     );
     painter.rect_filled(
         window.translate(vec2(0.0, 5.0)).expand(3.0),
-        11,
+        rounding,
         Color32::from_black_alpha(58),
     );
-    painter.rect_filled(window, 8, window_fill);
+    painter.rect_filled(window, rounding, window_fill);
     let title = Rect::from_min_size(window.min, vec2(window.width(), 30.0));
     painter.rect_filled(
         title,
         CornerRadius {
-            nw: 8,
-            ne: 8,
+            nw: rounding,
+            ne: rounding,
             sw: 0,
             se: 0,
         },
         nav_fill,
     );
-    painter.text(
-        title.left_center() + vec2(12.0, 0.0),
-        Align2::LEFT_CENTER,
-        "檔案總管",
-        FontId::proportional(13.0),
-        ink,
-    );
-    for (offset, symbol) in [(46.0, "−"), (25.0, "□"), (7.0, "×")] {
+    if platinum {
+        let lane = title.shrink2(vec2(68.0, 0.0));
+        paint_title_band(painter, title, lane, "檔案總管", true);
+        for (offset, glyph) in [(54.0, "−"), (34.0, "□"), (14.0, "×")] {
+            let button =
+                Rect::from_center_size(title.right_center() - vec2(offset, 0.0), Vec2::splat(15.0));
+            title_button(painter, button, glyph, CONTROL);
+        }
+    } else {
         painter.text(
-            title.right_center() - vec2(offset, 0.0),
-            Align2::RIGHT_CENTER,
-            symbol,
+            title.left_center() + vec2(12.0, 0.0),
+            Align2::LEFT_CENTER,
+            "檔案總管",
             FontId::proportional(13.0),
             ink,
         );
+        for (offset, symbol) in [(46.0, "−"), (25.0, "□"), (7.0, "×")] {
+            painter.text(
+                title.right_center() - vec2(offset, 0.0),
+                Align2::RIGHT_CENTER,
+                symbol,
+                FontId::proportional(13.0),
+                ink,
+            );
+        }
     }
     let nav_width = (window.width() * 0.27).max(70.0);
     let nav = Rect::from_min_max(
@@ -535,7 +756,7 @@ fn paint_desktop(painter: &Painter, rect: Rect, texture: &TextureHandle, draft: 
         CornerRadius {
             nw: 0,
             ne: 0,
-            sw: 8,
+            sw: rounding,
             se: 0,
         },
         nav_fill,
@@ -570,7 +791,7 @@ fn paint_desktop(painter: &Painter, rect: Rect, texture: &TextureHandle, draft: 
             ),
             vec2(tile_width, 47.0),
         );
-        painter.rect_filled(tile, 5, nav_fill);
+        painter.rect_filled(tile, if platinum { 0 } else { 5 }, nav_fill);
         let icon = Rect::from_center_size(tile.center() - vec2(0.0, 7.0), vec2(19.0, 13.0));
         painter.rect_filled(
             icon.translate(vec2(-4.0, -3.0)).shrink2(vec2(4.0, 0.0)),
@@ -589,15 +810,21 @@ fn paint_desktop(painter: &Painter, rect: Rect, texture: &TextureHandle, draft: 
     let bar = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 30.0), rect.right_bottom());
     let bar_fill = if draft.system == Mode::Dark {
         Color32::from_rgb(19, 23, 34)
+    } else if platinum {
+        SURFACE
     } else {
         Color32::from_rgb(231, 236, 248)
     };
     let bar_ink = if draft.system == Mode::Dark {
-        MUTED
+        Color32::from_rgb(165, 176, 201)
     } else {
         Color32::from_rgb(54, 68, 91)
     };
     painter.rect_filled(bar, 0, bar_fill);
+    if platinum {
+        painter.rect_stroke(window, 0, Stroke::new(1.0_f32, LINE), StrokeKind::Inside);
+        painter.hline(bar.x_range(), bar.top(), Stroke::new(1.0_f32, LINE));
+    }
     draw_windows(painter, bar.center() - vec2(27.0, 0.0), 6.0, accent);
     for offset in [0.0, 27.0] {
         painter.rect_filled(

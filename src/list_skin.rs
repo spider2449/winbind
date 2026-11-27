@@ -140,6 +140,10 @@ impl ListSkin {
 }
 
 fn list_colors(skin: Skin) -> [u32; 3] {
+    if skin == Skin::Platinum {
+        use winbind_skin::platinum::{INK, PAPER, colorref};
+        return [colorref(PAPER), colorref(PAPER), colorref(INK)];
+    }
     let [background, _, text] = skin.colors();
     [background, background, text]
 }

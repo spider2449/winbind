@@ -20,7 +20,7 @@ use windows_sys::{
     w,
 };
 
-use crate::app_rules::{AppRules, CONTROL_STATUS, Scope, Skin};
+use crate::app_rules::{AppRules, CONTROL_STATUS, Skin};
 
 const NPPN_READY: u32 = 1001;
 const NPPN_SHUTDOWN: u32 = 1009;
@@ -153,12 +153,7 @@ impl Session {
         let skin = AppRules::load()
             .ok()
             .filter(|rules| rules.enabled && !crate::app_rules::high_contrast())
-            .and_then(|rules| {
-                rules
-                    .for_executable(&self.executable)
-                    .filter(|rule| rule.scope == Scope::Controls)
-                    .map(|rule| rule.skin)
-            });
+            .and_then(|rules| rules.control_skin(rules.for_executable(&self.executable)));
         if self.skin != skin {
             self.restore();
             self.skin = skin;
