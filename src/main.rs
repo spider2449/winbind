@@ -1,11 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod app_studio;
-mod app_windows;
-mod caption_skin;
-mod list_skin;
 mod studio;
 mod theme;
+mod window_skin;
 
 use eframe::egui;
 

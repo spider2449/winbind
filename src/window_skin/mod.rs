@@ -1,3 +1,9 @@
+mod caption_skin;
+mod list_skin;
+mod monitor;
+
+pub(crate) use monitor::Monitor;
+
 use std::{
     collections::{HashMap, HashSet},
     ffi::OsString,
@@ -22,7 +28,7 @@ use windows_sys::Win32::{
     },
 };
 
-use crate::{
+use self::{
     caption_skin::{CaptionSkins, FrameInput},
     list_skin::ListSkins,
 };
@@ -45,7 +51,7 @@ pub struct WindowInfo {
 }
 
 #[derive(Default)]
-pub struct AppWindows {
+struct AppWindows {
     applied: HashMap<HWND, AppliedFrame>,
     lists: ListSkins,
     captions: CaptionSkins,
@@ -275,7 +281,7 @@ fn set_color(window: HWND, attribute: i32, color: u32) -> bool {
     }
 }
 
-pub(crate) fn is_same_window(window: HWND, pid: u32) -> bool {
+fn is_same_window(window: HWND, pid: u32) -> bool {
     let mut owner = 0;
     unsafe { GetWindowThreadProcessId(window, &mut owner) != 0 && owner == pid }
 }

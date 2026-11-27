@@ -13,11 +13,13 @@ use windows_sys::Win32::{
             LVM_SETTEXTBKCOLOR, LVM_SETTEXTCOLOR, LVS_OWNERDRAWFIXED,
         },
         WindowsAndMessaging::{
-            EnumChildWindows, GWL_STYLE, GetClassNameW, GetWindowLongW, GetWindowThreadProcessId,
-            IsWindowVisible, SMTO_ABORTIFHUNG, SMTO_BLOCK, SMTO_ERRORONEXIT, SendMessageTimeoutW,
+            EnumChildWindows, GWL_STYLE, GetClassNameW, GetWindowLongW, IsWindowVisible,
+            SMTO_ABORTIFHUNG, SMTO_BLOCK, SMTO_ERRORONEXIT, SendMessageTimeoutW,
         },
     },
 };
+
+use super::is_same_window;
 
 const MESSAGES: [(u32, u32); 3] = [
     (LVM_GETBKCOLOR, LVM_SETBKCOLOR),
@@ -57,7 +59,7 @@ impl ListSkins {
             );
         }
         let mut applied = false;
-        for list in lists.into_iter().filter(|&list| matches_process(list, pid)) {
+        for list in lists.into_iter().filter(|&list| is_same_window(list, pid)) {
             active.insert(list);
             if let Some(current) = self.applied.get(&list) {
                 if current.pid == pid && current.skin == skin {
@@ -114,7 +116,7 @@ impl ListSkin {
     }
 
     fn restore(&self, list: HWND) -> bool {
-        if !matches_process(list, self.pid) || !is_list(list) {
+        if !is_same_window(list, self.pid) || !is_list(list) {
             return true;
         }
         let mut complete = true;
@@ -182,9 +184,4 @@ fn is_list(window: HWND) -> bool {
         .copied()
         .eq("SysListView32".encode_utf16())
         && (unsafe { GetWindowLongW(window, GWL_STYLE) } as u32 & LVS_OWNERDRAWFIXED) == 0
-}
-
-fn matches_process(window: HWND, pid: u32) -> bool {
-    let mut owner = 0;
-    unsafe { GetWindowThreadProcessId(window, &mut owner) != 0 && owner == pid }
 }

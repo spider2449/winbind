@@ -1,17 +1,11 @@
-use std::{
-    path::Path,
-    sync::{Arc, Mutex, mpsc},
-    thread::{self, JoinHandle},
-    time::{Duration, Instant},
-};
+use std::path::Path;
 
 use eframe::egui::{ComboBox, Context, RichText, Ui};
 use winbind_skin::app_rules::{AppRules, Rule, Scope, Skin};
 
-use crate::{
-    app_windows::{AppWindows, WindowInfo},
-    studio::{ERROR, panel},
-};
+use crate::window_skin::Monitor;
+
+use super::style::{ERROR, panel};
 
 pub struct AppStudio {
     rules: Option<AppRules>,
@@ -24,7 +18,10 @@ impl AppStudio {
         let mut studio = Self {
             rules: None,
             error: None,
-            monitor: Monitor::new(ctx.clone()),
+            monitor: Monitor::new({
+                let ctx = ctx.clone();
+                move || ctx.request_repaint()
+            }),
         };
         studio.load();
         studio
@@ -33,7 +30,7 @@ impl AppStudio {
     fn load(&mut self) {
         match AppRules::load() {
             Ok(rules) => {
-                self.monitor.send(Request::Rules(rules.clone()));
+                self.monitor.set_rules(rules.clone());
                 self.rules = Some(rules);
                 self.error = None;
             }
@@ -42,7 +39,7 @@ impl AppStudio {
     }
 
     pub fn set_visible(&self, visible: bool) {
-        self.monitor.send(Request::Visible(visible));
+        self.monitor.set_visible(visible);
     }
 
     pub fn show(&mut self, ui: &mut Ui) {
@@ -95,7 +92,7 @@ impl AppStudio {
             ui.add_space(12.0);
         }
         panel(ui, "開啟中的視窗", |ui| {
-            let windows = self.monitor.windows.lock().unwrap();
+            let windows = self.monitor.windows();
             if windows.is_empty() {
                 ui.label("尚未找到可列出的視窗。");
             }
@@ -133,104 +130,12 @@ impl AppStudio {
         if changed {
             match draft.save() {
                 Ok(()) => {
-                    self.monitor.send(Request::Rules(draft.clone()));
+                    self.monitor.set_rules(draft.clone());
                     self.rules = Some(draft);
                     self.error = None;
                 }
                 Err(error) => self.error = Some(format!("無法儲存應用程式規則。{error}")),
             }
-        }
-    }
-}
-
-enum Request {
-    Rules(AppRules),
-    Visible(bool),
-    Shutdown,
-}
-
-struct Monitor {
-    commands: mpsc::Sender<Request>,
-    windows: Arc<Mutex<Vec<WindowInfo>>>,
-    thread: Option<JoinHandle<()>>,
-}
-
-impl Monitor {
-    fn new(ctx: Context) -> Self {
-        let (commands, incoming) = mpsc::channel();
-        let windows = Arc::new(Mutex::new(Vec::new()));
-        let snapshot = windows.clone();
-        let thread = thread::spawn(move || {
-            let mut runtime = AppWindows::default();
-            let mut rules = None::<AppRules>;
-            let mut visible = false;
-            let mut next_scan = Instant::now();
-            loop {
-                let retro = rules
-                    .as_ref()
-                    .is_some_and(|rules| rules.enabled && rules.retro_captions);
-                let request = if retro {
-                    let interval = if runtime.has_visible_captions() {
-                        16
-                    } else {
-                        100
-                    };
-                    incoming.recv_timeout(Duration::from_millis(interval))
-                } else if visible
-                    || runtime.has_pending_lists()
-                    || rules.as_ref().is_some_and(AppRules::has_active_skins)
-                {
-                    incoming.recv_timeout(Duration::from_secs(1))
-                } else {
-                    incoming
-                        .recv()
-                        .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
-                };
-                match request {
-                    Ok(Request::Rules(updated)) => {
-                        rules = Some(updated);
-                        next_scan = Instant::now();
-                    }
-                    Ok(Request::Visible(updated)) => {
-                        visible = updated;
-                        next_scan = Instant::now();
-                    }
-                    Ok(Request::Shutdown) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                    Err(mpsc::RecvTimeoutError::Timeout) => {}
-                }
-                runtime.update_captions();
-                let Some(rules) = &rules else { continue };
-                if Instant::now() < next_scan {
-                    continue;
-                }
-                next_scan = Instant::now() + Duration::from_secs(1);
-                let windows = runtime.refresh(rules, visible);
-                if visible {
-                    let mut shown = snapshot.lock().unwrap();
-                    if *shown != windows {
-                        *shown = windows;
-                        ctx.request_repaint();
-                    }
-                }
-            }
-        });
-        Self {
-            commands,
-            windows,
-            thread: Some(thread),
-        }
-    }
-
-    fn send(&self, request: Request) {
-        let _ = self.commands.send(request);
-    }
-}
-
-impl Drop for Monitor {
-    fn drop(&mut self) {
-        self.send(Request::Shutdown);
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
         }
     }
 }

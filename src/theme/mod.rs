@@ -1,0 +1,158 @@
+mod wallpaper;
+mod windows;
+
+use winbind_skin::platinum;
+
+pub use wallpaper::{CustomWallpaper, Wallpaper, WallpaperMode, artwork};
+pub use windows::{apply, open_theme, personalization};
+
+pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Light,
+    Dark,
+}
+
+impl Mode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Light => "淺色",
+            Self::Dark => "深色",
+        }
+    }
+
+    fn windows_value(self) -> &'static str {
+        match self {
+            Self::Light => "Light",
+            Self::Dark => "Dark",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum WallpaperPosition {
+    Fill,
+    Fit,
+    Stretch,
+    Center,
+}
+
+impl WallpaperPosition {
+    pub const ALL: [Self; 4] = [Self::Fill, Self::Fit, Self::Stretch, Self::Center];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Fill => "填滿",
+            Self::Fit => "等比例縮放",
+            Self::Stretch => "延展",
+            Self::Center => "置中",
+        }
+    }
+
+    fn windows_value(self) -> u8 {
+        match self {
+            Self::Fill => 10,
+            Self::Fit => 6,
+            Self::Stretch => 2,
+            Self::Center => 0,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Preset {
+    pub name: &'static str,
+    pub accent: [u8; 3],
+    pub colors: [[u8; 3]; 4],
+    pub apps: Mode,
+    pub system: Mode,
+    pub phase: f32,
+    pub platinum: bool,
+}
+
+pub const PRESETS: [Preset; 5] = [
+    Preset {
+        name: "白金",
+        accent: platinum::ACCENT,
+        colors: [
+            platinum::DESKTOP,
+            [114, 115, 170],
+            [83, 85, 139],
+            [103, 104, 159],
+        ],
+        apps: Mode::Light,
+        system: Mode::Light,
+        phase: 0.0,
+        platinum: true,
+    },
+    Preset {
+        name: "極夜",
+        accent: [126, 132, 255],
+        colors: [[8, 12, 38], [38, 48, 122], [127, 125, 246], [76, 215, 246]],
+        apps: Mode::Dark,
+        system: Mode::Dark,
+        phase: 0.1,
+        platinum: false,
+    },
+    Preset {
+        name: "潮汐",
+        accent: [40, 187, 169],
+        colors: [[6, 28, 37], [12, 87, 102], [57, 208, 180], [139, 236, 209]],
+        apps: Mode::Dark,
+        system: Mode::Dark,
+        phase: 0.9,
+        platinum: false,
+    },
+    Preset {
+        name: "珊瑚",
+        accent: [207, 78, 108],
+        colors: [
+            [66, 29, 62],
+            [143, 56, 94],
+            [253, 141, 130],
+            [255, 211, 164],
+        ],
+        apps: Mode::Light,
+        system: Mode::Dark,
+        phase: 1.7,
+        platinum: false,
+    },
+    Preset {
+        name: "晨霧",
+        accent: [51, 112, 180],
+        colors: [
+            [31, 57, 93],
+            [70, 118, 162],
+            [157, 208, 231],
+            [231, 242, 250],
+        ],
+        apps: Mode::Light,
+        system: Mode::Light,
+        phase: 2.5,
+        platinum: false,
+    },
+];
+
+#[derive(Clone)]
+pub struct Draft {
+    pub preset: Preset,
+    pub accent: [u8; 3],
+    pub apps: Mode,
+    pub system: Mode,
+    pub fit: WallpaperPosition,
+    pub wallpaper: Wallpaper,
+}
+
+impl Draft {
+    pub fn new(preset: Preset) -> Self {
+        Self {
+            preset,
+            accent: preset.accent,
+            apps: preset.apps,
+            system: preset.system,
+            fit: WallpaperPosition::Fill,
+            wallpaper: Wallpaper::new(preset.colors[0]),
+        }
+    }
+}
