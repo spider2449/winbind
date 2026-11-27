@@ -1,0 +1,49 @@
+# WinBind
+
+WinBind 是以 Rust 製作的 Windows 外觀工作室。以本機 WindowBlinds 的主題庫、即時預覽和配色調整為功能參考，採用獨立設計的介面與桌布。
+
+## 執行
+
+在 Windows 上安裝 Rust stable 的 MSVC 工具鏈，以及含 C++ 桌面開發工作負載的 Visual Studio Build Tools。
+
+```powershell
+cargo run
+cargo build --release
+```
+
+正式版位於 `target\release\winbind.exe`。繁體中文介面使用本機 Windows 中文字型。
+
+## 使用
+
+1. 從「內建主題」選擇極夜、潮汐、珊瑚或晨霧。
+2. 在「調整外觀」分別設定 Windows 和應用程式的深淺色，並選擇強調色、桌布和顯示方式。桌面預覽會跟著更新。
+3. 按「套用至 Windows」。WinBind 將主題和桌布一起存到 `%LOCALAPPDATA%\WinBind\Themes`，再交給 Windows 開啟。套用後可在「設定 → 個人化 → 佈景主題」切換回其他主題。
+4. 「開啟 Windows 主題」可讓 Windows 開啟現有的 `.theme`、`.themepack` 或 `.deskthemepack`。
+
+內建主題使用 Windows 的 Aero 視覺樣式。深淺色和強調色的顯示範圍取決於 Windows 版本與應用程式。
+
+Windows 原生格式與開啟方式見 [Microsoft 的 Theme File Format](https://learn.microsoft.com/en-us/windows/win32/controls/themesfileformat-overview)。
+
+## 應用程式換膚
+
+1. 在 WinBind 開啟「應用程式換膚」。從開啟中的視窗新增規則，或選擇應用程式的 `.exe`。
+2. 選擇皮膚與套用範圍。規則依執行檔完整路徑比對，並儲存在 `%LOCALAPPDATA%\WinBind\app-skins.json`。
+3. 要還原單一應用程式，選擇「排除」或移除規則。取消勾選「啟用換膚」會還原所有程式。高對比模式下會暫停套用。
+
+視窗框架配色使用 Windows 11 Build 22000 起提供的 DWM 顏色屬性。實際效果取決於目標視窗是否使用相容的標準框架。Windows 10 和 11 的相容標準清單可使用 WinBind 的清單配色。WinBind 執行期間會更新已開啟與新出現的視窗，正常退出時會還原已變更的框架與清單。[Microsoft DWM 屬性文件](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwmwindowattribute)
+
+### Notepad++ 控制項
+
+1. `cargo build --release` 也會產生 `target\release\winbind_skin.dll`。DLL 的架構須與 Notepad++ 相同。
+2. 將 DLL 放在 Notepad++ 安裝或可攜版目錄下的 `plugins\winbind_skin\winbind_skin.dll`，再重新啟動 Notepad++。
+3. 為該執行檔選擇「框架與相容控制項」，接著開啟 Notepad++ 的尋找對話框，即可查看按鈕換膚結果。外掛會依已儲存的規則更新按鈕，WinBind 關閉後仍會使用該規則。
+
+目前在 Windows 10 x64 驗證了 Notepad++ 的標準文件清單與尋找按鈕，以及 7-Zip 的標準檔案清單。Windows 11 框架效果有待實機驗證。WindowBlinds 的 `.wba`／`.uis` 匯入尚未實作。[Notepad++ 外掛文件](https://npp-user-manual.org/docs/plugins/)
+
+## 驗證
+
+```powershell
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
