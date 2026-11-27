@@ -1,14 +1,18 @@
+mod custom;
 mod wallpaper;
 mod windows;
 
+use serde::{Deserialize, Serialize};
 use winbind_skin::platinum;
 
+pub use custom::{ThemeLibrary, custom_directory, load_custom, open_custom_directory, save_custom};
 pub use wallpaper::{CustomWallpaper, Wallpaper, WallpaperMode, artwork};
 pub use windows::{apply, open_theme, personalization};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Mode {
     Light,
     Dark,
@@ -30,7 +34,8 @@ impl Mode {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum WallpaperPosition {
     Fill,
     Fit,
@@ -62,6 +67,7 @@ impl WallpaperPosition {
 
 #[derive(Clone, Copy)]
 pub struct Preset {
+    pub id: PresetId,
     pub name: &'static str,
     pub accent: [u8; 3],
     pub colors: [[u8; 3]; 4],
@@ -71,8 +77,20 @@ pub struct Preset {
     pub platinum: bool,
 }
 
+#[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PresetId {
+    #[default]
+    Platinum,
+    Midnight,
+    Tide,
+    Coral,
+    Mist,
+}
+
 pub const PRESETS: [Preset; 5] = [
     Preset {
+        id: PresetId::Platinum,
         name: "白金",
         accent: platinum::ACCENT,
         colors: [
@@ -87,6 +105,7 @@ pub const PRESETS: [Preset; 5] = [
         platinum: true,
     },
     Preset {
+        id: PresetId::Midnight,
         name: "極夜",
         accent: [126, 132, 255],
         colors: [[8, 12, 38], [38, 48, 122], [127, 125, 246], [76, 215, 246]],
@@ -96,6 +115,7 @@ pub const PRESETS: [Preset; 5] = [
         platinum: false,
     },
     Preset {
+        id: PresetId::Tide,
         name: "潮汐",
         accent: [40, 187, 169],
         colors: [[6, 28, 37], [12, 87, 102], [57, 208, 180], [139, 236, 209]],
@@ -105,6 +125,7 @@ pub const PRESETS: [Preset; 5] = [
         platinum: false,
     },
     Preset {
+        id: PresetId::Coral,
         name: "珊瑚",
         accent: [207, 78, 108],
         colors: [
@@ -119,6 +140,7 @@ pub const PRESETS: [Preset; 5] = [
         platinum: false,
     },
     Preset {
+        id: PresetId::Mist,
         name: "晨霧",
         accent: [51, 112, 180],
         colors: [
@@ -137,6 +159,7 @@ pub const PRESETS: [Preset; 5] = [
 #[derive(Clone)]
 pub struct Draft {
     pub preset: Preset,
+    pub name: String,
     pub accent: [u8; 3],
     pub apps: Mode,
     pub system: Mode,
@@ -148,6 +171,7 @@ impl Draft {
     pub fn new(preset: Preset) -> Self {
         Self {
             preset,
+            name: preset.name.into(),
             accent: preset.accent,
             apps: preset.apps,
             system: preset.system,

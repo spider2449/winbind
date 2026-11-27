@@ -2,11 +2,17 @@ mod applications;
 mod preview;
 mod style;
 
-use std::thread;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    thread,
+};
 
 use eframe::egui::*;
 
-use crate::theme::{self, CustomWallpaper, Draft, Mode, PRESETS, WallpaperMode, WallpaperPosition};
+use crate::theme::{
+    self, CustomWallpaper, Draft, Mode, PRESETS, ThemeLibrary, WallpaperMode, WallpaperPosition,
+};
 
 use applications::AppStudio;
 use preview::{draw_windows, paint_desktop, paint_wallpaper, picture_texture, texture};
@@ -17,6 +23,8 @@ use style::{
 
 pub struct Studio {
     selected: usize,
+    custom_path: Option<PathBuf>,
+    custom_themes: ThemeLibrary,
     draft: Draft,
     textures: Vec<TextureHandle>,
     pattern_texture: Option<TextureHandle>,
@@ -40,8 +48,10 @@ impl Studio {
                 )
             })
             .collect();
-        Self {
+        let mut studio = Self {
             selected: 0,
+            custom_path: None,
+            custom_themes: ThemeLibrary::default(),
             draft: Draft::new(PRESETS[0]),
             textures,
             pattern_texture: None,
@@ -50,7 +60,11 @@ impl Studio {
             status: None,
             app_studio: AppStudio::new(ctx),
             applications_page: false,
+        };
+        if let Err(error) = studio.refresh_custom_themes() {
+            studio.report(Err(error), "");
         }
+        studio
     }
 
     fn finish_apply(&mut self) {
@@ -73,19 +87,65 @@ impl Studio {
 
     fn select(&mut self, index: usize) {
         self.selected = index;
+        self.custom_path = None;
         self.draft = Draft::new(PRESETS[index]);
         self.pattern_texture = None;
         self.picture_texture = None;
         self.status = None;
     }
 
-    fn import(&mut self) {
+    fn open_windows_theme(&mut self) {
         if let Some(path) = rfd::FileDialog::new()
             .set_title("開啟 Windows 主題")
             .add_filter("Windows 主題", &["theme", "themepack", "deskthemepack"])
             .pick_file()
         {
             self.report(theme::open_theme(&path), "已在 Windows 開啟所選主題。");
+        }
+    }
+
+    fn refresh_custom_themes(&mut self) -> theme::Result<()> {
+        self.custom_themes = ThemeLibrary::scan(&theme::custom_directory()?)?;
+        Ok(())
+    }
+
+    fn load_custom_theme(&mut self, ctx: &Context, path: &Path) {
+        match theme::load_custom(path) {
+            Ok(draft) => {
+                self.selected = PRESETS
+                    .iter()
+                    .position(|preset| preset.id == draft.preset.id)
+                    .expect("loaded themes use a built-in base");
+                self.pattern_texture = (draft.wallpaper.pattern_color != draft.preset.colors[0])
+                    .then(|| pattern_texture(ctx, &draft));
+                self.picture_texture = draft
+                    .wallpaper
+                    .picture()
+                    .map(|picture| picture_texture(ctx, picture));
+                self.custom_path = Some(path.into());
+                self.draft = draft;
+                self.report(Ok(()), "已載入自訂主題。");
+            }
+            Err(error) => self.report(Err(error), ""),
+        }
+    }
+
+    fn save_custom_theme(&mut self) {
+        let Some(path) = custom_dialog()
+            .set_title("儲存目前主題")
+            .set_file_name("自訂主題.json")
+            .save_file()
+        else {
+            return;
+        };
+        match theme::save_custom(&path, &self.draft) {
+            Ok(name) => {
+                self.draft.name = name;
+                self.custom_path = Some(path);
+                let result = self.refresh_custom_themes();
+                self.report(result, "已儲存自訂主題。");
+            }
+            Err(error) => self.report(Err(error), ""),
         }
     }
 
@@ -141,7 +201,7 @@ impl Studio {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             ui.add_enabled_ui(enabled, |ui| {
                                 if ui.button("開啟 Windows 主題…").clicked() {
-                                    self.import();
+                                    self.open_windows_theme();
                                 }
                                 if ui.button("個人化設定").clicked() {
                                     self.report(
@@ -157,7 +217,7 @@ impl Studio {
     }
 
     fn desktop(&self, ui: &mut Ui) {
-        let title = format!("Windows 桌面預覽 · {}", PRESETS[self.selected].name);
+        let title = format!("Windows 桌面預覽 · {}", self.draft.name);
         panel(ui, &title, |ui| {
             let width = ui.available_width();
             let height = (width * 0.59).clamp(235.0, 315.0);
@@ -228,10 +288,8 @@ impl Studio {
             WallpaperMode::Pattern => {
                 let color = &mut self.draft.wallpaper.pattern_color;
                 if color_selector(ui, "圖案主色", color) {
-                    self.pattern_texture = (*color != self.draft.preset.colors[0]).then(|| {
-                        let pixels = theme::artwork(self.draft.preset, *color, 640, 360);
-                        texture(ui.ctx(), "wallpaper_pattern", &pixels)
-                    });
+                    self.pattern_texture = (*color != self.draft.preset.colors[0])
+                        .then(|| pattern_texture(ui.ctx(), &self.draft));
                     changed = true;
                 }
             }
@@ -288,7 +346,7 @@ impl Studio {
             ui.add_enabled_ui(enabled, |ui| {
                 ui.columns(PRESETS.len(), |columns| {
                     for (index, (ui, preset)) in columns.iter_mut().zip(PRESETS).enumerate() {
-                        let selected = self.selected == index;
+                        let selected = self.custom_path.is_none() && self.selected == index;
                         let width = ui.available_width();
                         let (rect, response) =
                             ui.allocate_exact_size(vec2(width, 105.0), Sense::click());
@@ -351,6 +409,65 @@ impl Studio {
             })
         });
     }
+
+    fn custom_gallery(&mut self, ui: &mut Ui, enabled: bool) {
+        panel(ui, "自訂主題", |ui| {
+            ui.add_enabled_ui(enabled, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("開啟主題檔…").clicked()
+                        && let Some(path) = custom_dialog().set_title("開啟自訂主題").pick_file()
+                    {
+                        self.load_custom_theme(ui.ctx(), &path);
+                    }
+                    if ui.button("儲存目前主題…").clicked() {
+                        self.save_custom_theme();
+                    }
+                    if ui.button("開啟資料夾").clicked() {
+                        self.report(theme::open_custom_directory(), "已開啟自訂主題資料夾。");
+                    }
+                    if ui.button("重新整理").clicked() {
+                        let result = self.refresh_custom_themes();
+                        self.report(result, "已重新整理自訂主題清單。");
+                    }
+                });
+                if !self.custom_themes.entries.is_empty() {
+                    let name = self.custom_path.as_ref().map(|_| self.draft.name.as_str());
+                    let selection = ComboBox::from_id_salt("custom_themes")
+                        .selected_text(name.unwrap_or("選擇自訂主題"))
+                        .width(220.0)
+                        .truncate()
+                        .show_ui(ui, |ui| {
+                            let mut selection = None;
+                            for theme in &self.custom_themes.entries {
+                                let selected = self.custom_path.as_ref() == Some(&theme.path);
+                                let label = Button::selectable(selected, &theme.name).truncate();
+                                if ui
+                                    .add(label)
+                                    .on_hover_text(theme.path.display().to_string())
+                                    .clicked()
+                                {
+                                    selection = Some(theme.path.clone());
+                                }
+                            }
+                            selection
+                        });
+                    if let Some(Some(path)) = selection.inner {
+                        self.load_custom_theme(ui.ctx(), &path);
+                    }
+                }
+                if !self.custom_themes.errors.is_empty() {
+                    ui.collapsing(
+                        format!("無法讀取的主題（{}）", self.custom_themes.errors.len()),
+                        |ui| {
+                            for error in &self.custom_themes.errors {
+                                ui.label(RichText::new(error).color(ERROR));
+                            }
+                        },
+                    );
+                }
+            });
+        });
+    }
 }
 
 impl eframe::App for Studio {
@@ -372,6 +489,17 @@ impl eframe::App for Studio {
             .show(ctx, |ui| {
                 self.header(ui, enabled);
                 ui.add_space(8.0);
+                if !self.applications_page
+                    && let Some((status, error)) = &self.status
+                {
+                    card()
+                        .inner_margin(Margin::symmetric(11, 6))
+                        .show(ui, |ui| {
+                            let color = if *error { ERROR } else { MUTED };
+                            ui.label(RichText::new(status).color(color));
+                        });
+                    ui.add_space(7.0);
+                }
                 ScrollArea::vertical()
                     .id_salt(self.applications_page)
                     .auto_shrink([false, false])
@@ -403,18 +531,24 @@ impl eframe::App for Studio {
                         });
                         ui.add_space(7.0);
                         self.gallery(ui, enabled);
-                        ui.add_space(10.0);
-                        if let Some((status, error)) = &self.status {
-                            card()
-                                .inner_margin(Margin::symmetric(11, 6))
-                                .show(ui, |ui| {
-                                    let color = if *error { ERROR } else { MUTED };
-                                    ui.label(RichText::new(status).color(color));
-                                });
-                        }
+                        ui.add_space(7.0);
+                        self.custom_gallery(ui, enabled);
                     });
             });
     }
+}
+
+fn custom_dialog() -> rfd::FileDialog {
+    let dialog = rfd::FileDialog::new().add_filter("WinBind 主題", &["json"]);
+    match theme::custom_directory() {
+        Ok(directory) if fs::create_dir_all(&directory).is_ok() => dialog.set_directory(directory),
+        _ => dialog,
+    }
+}
+
+fn pattern_texture(ctx: &Context, draft: &Draft) -> TextureHandle {
+    let pixels = theme::artwork(draft.preset, draft.wallpaper.pattern_color, 640, 360);
+    texture(ctx, "wallpaper_pattern", &pixels)
 }
 
 fn mode_selector(ui: &mut Ui, label: &str, current: &mut Mode) {

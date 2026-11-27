@@ -31,7 +31,7 @@ fn theme_text(draft: &Draft, wallpaper: &Path) -> String {
          ColorStyle=NormalColor\r\nSize=NormalSize\r\nAutoColorization=0\r\n\
          ColorizationColor=0xC4{r:02X}{g:02X}{b:02X}\r\nSystemMode={system}\r\nAppMode={apps}\r\n\r\n\
          [MasterThemeSelector]\r\nMTSM=RJSPBS\r\n",
-        name = draft.preset.name,
+        name = draft.name,
         wallpaper = wallpaper.display(),
         fit = fit.windows_value(),
         system = draft.system.windows_value(),
@@ -103,7 +103,7 @@ pub fn personalization() -> Result<()> {
     open_in_shell(std::ffi::OsStr::new("ms-settings:themes"))
 }
 
-fn open_in_shell(target: &std::ffi::OsStr) -> Result<()> {
+pub(super) fn open_in_shell(target: &std::ffi::OsStr) -> Result<()> {
     let com = unsafe {
         CoInitializeEx(
             ptr::null_mut(),
@@ -198,12 +198,17 @@ mod tests {
     fn exports_colored_pattern_and_solid_wallpapers() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let mut draft = Draft::new(PRESETS[0]);
+        draft.name = "自訂白金".into();
         let color = [180, 70, 30];
         let desktop = "Control Panel\\Desktop";
         draft.fit = WallpaperPosition::Center;
 
         draft.wallpaper.pattern_color = color;
         let pattern = prepare(&draft, temp.path())?;
+        assert_eq!(
+            read_value(&pattern.path, "Theme", "DisplayName")?,
+            "WinBind · 自訂白金"
+        );
         assert_eq!(read_value(&pattern.path, desktop, "WallpaperStyle")?, "0");
         let picture = image::open(read_value(&pattern.path, desktop, "Wallpaper")?)?.into_rgb8();
         assert_eq!(picture.get_pixel(0, 0), &Rgb(color));

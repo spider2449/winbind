@@ -1,0 +1,12 @@
+{
+  "name": "森林",
+  "base": "tide",
+  "accent": [143, 205, 136],
+  "apps": "dark",
+  "system": "dark",
+  "position": "fill",
+  "wallpaper": {
+    "mode": "pattern",
+    "color": [14, 57, 39]
+  }
+}

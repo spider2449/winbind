@@ -24,6 +24,38 @@ cargo build --release
 
 Windows 原生格式與開啟方式見 [Microsoft 的 Theme File Format](https://learn.microsoft.com/en-us/windows/win32/controls/themesfileformat-overview)。
 
+### 製作自訂主題
+
+在「桌面外觀」的「自訂主題」區，可用兩種方式製作主題：
+
+- 在介面調好配色與桌布，按「儲存目前主題…」。預設存到 `%LOCALAPPDATA%\WinBind\CustomThemes`，並以檔名作為主題名稱。使用圖片桌布時，WinBind 會在 JSON 旁新增 `wallpaper-…` 資料夾並複製圖片。分享或搬移時請一起帶走。
+- 複製 [森林主題範例](examples/themes/forest.json) 並用文字編輯器修改。將 UTF-8 編碼的 `.json` 存到「開啟資料夾」所指的位置，再按「重新整理」更新清單。JSON 放在資料夾的最上層，也可以用「開啟主題檔…」直接載入其他位置的檔案。
+
+從清單選擇主題後，即可預覽、繼續調整或「套用至 Windows」。在文字編輯器修改已載入的檔案後，重新選取該主題即可讀入修改。
+
+| 欄位 | 可用值 |
+| --- | --- |
+| `name` | 必填的主題名稱 |
+| `base` | `platinum`（預設）、`midnight`、`tide`、`coral`、`mist` |
+| `accent` | RGB 陣列，例如 `[143, 205, 136]`，每個數值為 0–255。省略時沿用基底主題 |
+| `apps`、`system` | 各自設定為 `light` 或 `dark`。省略時沿用基底主題 |
+| `position` | `fill`（預設）、`fit`、`stretch`、`center` |
+| `wallpaper` | 省略時使用基底主題的圖案。也可指定下列物件 |
+
+```json
+{ "mode": "pattern", "color": [14, 57, 39] }
+```
+
+```json
+{ "mode": "solid", "color": [14, 57, 39] }
+```
+
+```json
+{ "mode": "picture", "path": "images/forest.jpg" }
+```
+
+內建圖案的 `color` 可省略。圖片支援 PNG、JPEG 和 BMP。相對路徑以 JSON 檔案的位置為準，Windows 絕對路徑可寫成 `C:/Pictures/forest.jpg`。
+
 ## 應用程式換膚
 
 1. 「應用程式換膚」預設開啟「全域白金外觀」。相容的標準視窗會使用白金色標題列、靛紫按鈕反饋及白底深色文字清單。按鈕保留 Windows 的操作位置。自行繪製標題列的程式需要有可辨識的原生按鈕和單色底，才能以相同底色套用復古按鈕。

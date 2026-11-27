@@ -221,7 +221,17 @@ pub(super) fn panel<R>(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui) -> R
             response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, ui.is_enabled(), title));
             let painter = ui.painter();
             bevel(painter, rect, SELECTED);
-            let label = painter.layout_no_wrap(title.into(), FontId::proportional(15.0), TEXT);
+            let mut job = text::LayoutJob::simple(
+                title.into(),
+                FontId::proportional(15.0),
+                TEXT,
+                (rect.width() - 40.0).max(0.0),
+            );
+            job.wrap.max_rows = 1;
+            let label = painter.layout_job(job);
+            if label.elided {
+                response.on_hover_text(title);
+            }
             let position = rect.center() - label.size() / 2.0;
             for y in [-6.0, -3.0, 0.0, 3.0, 6.0] {
                 let y = rect.center().y + y;
